@@ -1,0 +1,9 @@
+<div class="account-bar">
+  <span>Вы вошли как <b>{{ principal.user.username }}</b></span>
+  <a class="btn btn-secondary" href="/">Проекты</a>
+  {% if principal.session.is_system_admin %}
+  <a class="btn btn-secondary" href="/administration/users">Право создания проектов</a>
+  {% endif %}
+  <button class="btn btn-secondary" type="button" data-logout>Выйти</button>
+  <span role="alert" data-session-error></span>
+</div>

@@ -15,3 +15,7 @@ class InvalidInput(ApplicationError):
 
 class Conflict(ApplicationError):
     pass
+
+
+class Forbidden(ApplicationError):
+    pass

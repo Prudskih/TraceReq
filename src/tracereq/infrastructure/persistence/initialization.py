@@ -5,7 +5,7 @@ from pathlib import Path
 from sqlalchemy.engine import make_url
 
 from tracereq.infrastructure.persistence.database import create_database_engine
-from tracereq.infrastructure.persistence.models import Base
+from tracereq.infrastructure.persistence.migration import migrate_connection
 from tracereq.settings import Settings
 
 
@@ -25,7 +25,8 @@ def initialize_database(settings: Settings) -> Path:
         # Exclusive creation refuses even an existing empty file. No migrations.
         with path.open('xb'):
             pass
-        Base.metadata.create_all(engine)
+        with engine.begin() as connection:
+            migrate_connection(connection)
         return path
     finally:
         engine.dispose()

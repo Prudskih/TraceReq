@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}Полный граф связей — TraceReq{% endblock %}
+{% block content %}
+<header class="trq-page-header"><h1>Полный граф связей</h1><a href="/project/{{ project.id }}" class="btn btn-secondary">Вернуться в проект</a></header>
+<section id="fullGraph" class="trq-graph-root" aria-label="Полный граф проекта"></section>
+{% endblock %}
+{% block scripts %}
+<script>
+window.CURRENT_PROJECT_ID = {{ project.id }};
+window.CURRENT_USER_ID = {{ principal.user.id }};
+window.FULL_GRAPH_PAGE = true;
+</script>
+<script src="{{ static_url(request, 'js/graph-model.js') }}"></script>
+<script src="{{ static_url(request, 'js/traceability-graph.js') }}"></script>
+{% endblock %}

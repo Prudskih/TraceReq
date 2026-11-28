@@ -7,13 +7,18 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from tracereq.domain.errors import ApplicationError, Conflict, InvalidInput, NotFound
+from tracereq.domain.errors import ApplicationError, Conflict, Forbidden, InvalidInput, NotFound
+from tracereq.domain.jira import JiraUnavailable
 
 logger = logging.getLogger(__name__)
 
 
 async def application_error(_request: Request, exc: ApplicationError) -> JSONResponse:
-    if isinstance(exc, NotFound):
+    if isinstance(exc, JiraUnavailable):
+        status = 503
+    elif isinstance(exc, Forbidden):
+        status = 403
+    elif isinstance(exc, NotFound):
         status = 404
     elif isinstance(exc, Conflict):
         status = 409

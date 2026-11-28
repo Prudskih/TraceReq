@@ -6,8 +6,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, field_serializer
 
+from tracereq.domain.access import Permission, ProjectRole
 from tracereq.domain.entities import RequirementDetails
-from tracereq.domain.enums import LinkType, Priority, RequirementStatus, RequirementType
 
 
 class OutputModel(BaseModel):
@@ -19,6 +19,8 @@ class ProjectOutput(OutputModel):
     name: str
     description: str
     created_at: datetime | None
+    permissions: frozenset[Permission] = frozenset()
+    roles: frozenset[ProjectRole] = frozenset()
 
     @field_serializer('created_at')
     def serialize_date(self, value: datetime | None) -> str | None:
@@ -30,11 +32,20 @@ class RequirementOutput(OutputModel):
     project_id: int
     title: str
     description: str
-    requirement_type: RequirementType
-    status: RequirementStatus
-    priority: Priority
+    requirement_type: str
+    status: str
+    priority: str
+    requirement_type_id: int | None
+    priority_id: int | None
+    status_id: int | None
+    sources: list['RequirementSourceOutput']
+    creator_role: str
+    primary_proposal_id: int | None
+    active_revision_id: int | None
+    has_open_escalation: bool
     source: str
     author: str
+    author_user_id: int | None
     created_at: datetime | None
     updated_at: datetime | None
 
@@ -43,12 +54,15 @@ class LinkOutput(OutputModel):
     id: int
     source_requirement_id: int
     target_requirement_id: int
-    link_type: LinkType
+    link_type: str
+    link_type_id: int | None
+    is_symmetric: bool
 
 
 class RequirementDetailsOutput(RequirementOutput):
     outgoing_links: list[LinkOutput]
     incoming_links: list[LinkOutput]
+    requires_my_decision: bool = False
 
     @classmethod
     def from_details(cls, details: RequirementDetails) -> 'RequirementDetailsOutput':
@@ -63,20 +77,17 @@ class HistoryOutput(OutputModel):
     id: int
     requirement_id: int
     changed_by: str | None
+    changed_by_user_id: int | None
     changed_at: datetime | None
     change_type: str | None
     old_values: dict[str, Any] | None
     new_values: dict[str, Any] | None
 
 
-class ImportOutput(BaseModel):
-    created_count: int
-    requirements: list[RequirementOutput]
-
-
 class MatrixOutput(BaseModel):
     requirements: list[RequirementOutput]
     matrix: dict[int, dict[int, str]]
+    links: list[LinkOutput]
 
 
 class MessageOutput(BaseModel):
@@ -85,3 +96,37 @@ class MessageOutput(BaseModel):
 
 class ErrorOutput(BaseModel):
     error: str
+
+
+class UserOutput(OutputModel):
+    id: int
+    username: str
+    display_name: str | None = None
+
+
+class ProjectMemberOutput(OutputModel):
+    user: UserOutput
+    roles: frozenset[ProjectRole]
+
+
+class UserCreationAccessOutput(UserOutput):
+    can_create_projects: bool
+
+
+class CommentOutput(OutputModel):
+    id: int
+    requirement_id: int
+    author_user_id: int
+    author_name: str
+    text: str
+    created_at: datetime
+
+
+class RequirementSourceOutput(OutputModel):
+    user_id: int
+    username: str
+
+
+class CommentPageOutput(OutputModel):
+    items: list[CommentOutput]
+    next_before_id: int | None

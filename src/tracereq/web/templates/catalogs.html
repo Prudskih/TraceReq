@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block title %}Справочники — TraceReq{% endblock %}
+{% block content %}
+<header class="app-header">
+<h1>Справочники</h1></header>
+<p>Отключённые значения сохраняются в требованиях и истории. Их нельзя назначить заново.</p>
+<p id="catalogError" role="alert"></p><div id="catalogs"></div>
+{% endblock %}
+{% block scripts %}
+<script>window.CATALOG_PROJECT_ID = {{ project.id }};</script>
+<script src="{{ static_url(request, 'js/catalogs.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,49 @@
+{
+  "realm": "tracereq",
+  "enabled": true,
+  "displayName": "TraceReq",
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "loginWithEmailAllowed": false,
+  "duplicateEmailsAllowed": false,
+  "internationalizationEnabled": true,
+  "supportedLocales": ["ru", "en"],
+  "defaultLocale": "ru",
+  "roles": {"client": {"tracereq-web": [{"name": "system_admin", "description": "TraceReq system administrator"}]}},
+  "clients": [
+    {
+      "clientId": "tracereq-web",
+      "name": "TraceReq",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "${OIDC_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": ["${PUBLIC_APP_URL}/auth/callback"],
+      "webOrigins": ["${PUBLIC_APP_URL}"],
+      "defaultClientScopes": ["profile"],
+      "protocolMappers": [{
+        "name": "tracereq-system-role",
+        "protocol": "openid-connect",
+        "protocolMapper": "oidc-usermodel-client-role-mapper",
+        "config": {
+          "usermodel.clientRoleMapping.clientId": "tracereq-web",
+          "claim.name": "resource_access.tracereq-web.roles",
+          "jsonType.label": "String",
+          "multivalued": "true",
+          "id.token.claim": "true",
+          "access.token.claim": "true",
+          "userinfo.token.claim": "false"
+        }
+      }],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "${PUBLIC_APP_URL}/"
+      }
+    }
+  ]
+}

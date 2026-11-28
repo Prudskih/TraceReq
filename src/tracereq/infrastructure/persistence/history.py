@@ -30,6 +30,7 @@ class SqlAlchemyHistoryRepository:
         old_values: dict[str, Any] | None,
         new_values: dict[str, Any] | None,
         changed_by: str | None,
+        changed_by_user_id: int | None = None,
     ) -> None:
         self._session.add(
             HistoryRow(
@@ -38,6 +39,7 @@ class SqlAlchemyHistoryRepository:
                 old_values=old_values,
                 new_values=new_values,
                 changed_by=changed_by,
+                changed_by_user_id=changed_by_user_id,
             )
         )
 

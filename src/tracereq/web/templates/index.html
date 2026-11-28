@@ -1,48 +1,31 @@
-<!DOCTYPE html>
-<html lang="ru">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Система трассировки требований</title>
-    <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}">
-    <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
-</head>
-<body>
-    <div class="container">
-        <header>
-            <h1>Система трассировки требований</h1>
-            <p style="color:#7f8c8d;">Проект: <b>{{ project.name }}</b></p>
+{% extends 'base.html' %}
+{% block title %}{% if new_requirement|default(false) %}Создать требование{% elif requirement_id is defined %}Требование #{{ requirement_id }}{% else %}Требования{% endif %} — TraceReq{% endblock %}
+{% block content %}
+<div class="project-workspace{% if full_requirement|default(false) %} trq-full-requirement{% endif %}">
+        <header class="app-header" {% if full_requirement|default(false) %}hidden{% endif %}>
+
+            <h1 id="workspaceViewTitle">Требования</h1>
             <div class="header-actions">
-                <button id="addRequirementBtn" class="btn btn-primary">Добавить требование</button>
-                <div class="view-switcher">
+                <button id="addRequirementBtn" class="btn btn-primary" {% if 'create_requirement' not in permissions and 'suggest_requirement' not in permissions %}hidden{% endif %}>Создать требование</button>
+                <div class="view-switcher" hidden>
                     <button id="gridViewBtn" class="btn btn-view active">Сетка</button>
                     <button id="matrixViewBtn" class="btn btn-view">Таблица пересечений</button>
                     <button id="mindMapViewBtn" class="btn btn-view">Mind Map</button>
                 </div>
                 <div class="export-actions">
-                    <button id="importDocxBtn" class="btn btn-secondary">Импорт из DOCX</button>
-                    <input id="importDocxInput" type="file" accept=".docx" style="display:none;">
-                    <button id="exportBtn" class="btn btn-secondary">Экспорт в Excel</button>
-                    <button id="exportMatrixBtn" class="btn btn-secondary">Экспорт матрицы</button>
+                    <button id="exportMatrixBtn" class="btn btn-secondary" {% if 'export_matrix' not in permissions %}hidden{% endif %}>Экспорт XLSX</button>
                 </div>
             </div>
         </header>
 
         <!-- Представление сетки -->
-        <div id="gridView" class="view-container active">
+        <div id="requirementLayout" class="trq-requirement-layout">
+        <div id="gridView" class="view-container active" {% if full_requirement|default(false) %}hidden{% endif %}>
             <div class="grid-container">
+                <div class="trq-pending-notice" id="pendingDecisionNotice" hidden><span>Ожидают вашего решения: <strong id="pendingDecisionCount">0</strong></span><button type="button" class="trq-text-button" id="showPendingDecisions">Показать</button></div>
                 <div class="filters-bar">
-                    <div class="filter-group">
-                        <label for="filterType">Тип требований</label>
-                        <select id="filterType">
-                            <option value="">Все типы</option>
-                            <option value="Бизнес-требование">Бизнес-требование</option>
-                            <option value="Функциональное требование">Функциональное требование</option>
-                            <option value="Нефункциональное требование">Нефункциональное требование</option>
-                            <option value="Пользовательское требование">Пользовательское требование</option>
-                            <option value="Требование к интерфейсу">Требование к интерфейсу</option>
-                        </select>
-                    </div>
+                    <label class="trq-requirement-search" for="requirementSearch"><span>Поиск по всему проекту</span><input id="requirementSearch" type="search" placeholder="Идентификатор, название, описание"></label>
+                    <select id="filterType" hidden aria-label="Тип требований"><option value="">Все типы</option></select>
                     <div class="filter-group">
                         <label for="filterStatus">Статус</label>
                         <select id="filterStatus">
@@ -64,9 +47,11 @@
                             <option value="Критический">Критический</option>
                         </select>
                     </div>
+                    <button type="button" class="btn btn-secondary" id="pendingDecisionFilter" aria-pressed="false" {% if 'decide_approval' not in permissions %}hidden{% endif %}>Требуется моё решение</button>
                     <button id="resetFiltersBtn" class="btn btn-secondary btn-small">Сбросить фильтры</button>
                 </div>
-                <div id="requirementsGrid" class="requirements-grid">
+                <h2 class="trq-list-title" id="requirementListTitle">Требования</h2><p id="requirementListError" class="error-text" role="alert" hidden></p>
+                <div id="requirementsGrid" class="trq-requirement-list">
                     <!-- Сетка требований будет загружена через JavaScript -->
                 </div>
             </div>
@@ -84,137 +69,33 @@
         <!-- Представление Mind Map -->
         <div id="mindMapView" class="view-container">
             <div class="mindmap-container">
-                <div id="mindMapNetwork" class="mindmap-network"></div>
+                <div id="mindMapNetwork" class="trq-graph-root"></div>
             </div>
         </div>
-    </div>
-
-    <!-- Модальное окно для создания/редактирования требования -->
-    <div id="requirementModal" class="modal">
-        <div class="modal-content">
-            <span class="close">&times;</span>
-            <h2 id="modalTitle">Добавить требование</h2>
-            <form id="requirementForm">
-                <input type="hidden" id="requirementId">
-                
-                <div class="form-group">
-                    <label for="title">Название *</label>
-                    <input type="text" id="title" required>
-                </div>
-                
-                <div class="form-group">
-                    <label for="description">Описание</label>
-                    <textarea id="description" rows="4"></textarea>
-                </div>
-                
-                <div class="form-group">
-                    <label for="requirementType">Тип требования *</label>
-                    <select id="requirementType" required>
-                        <option value="Бизнес-требование">Бизнес-требование</option>
-                        <option value="Функциональное требование">Функциональное требование</option>
-                        <option value="Нефункциональное требование">Нефункциональное требование</option>
-                        <option value="Пользовательское требование">Пользовательское требование</option>
-                        <option value="Требование к интерфейсу">Требование к интерфейсу</option>
-                    </select>
-                </div>
-                
-                <div class="form-row">
-                    <div class="form-group">
-                        <label for="status">Статус</label>
-                        <select id="status">
-                            <option value="Черновик">Черновик</option>
-                            <option value="В работе">В работе</option>
-                            <option value="На проверке">На проверке</option>
-                            <option value="Утверждено">Утверждено</option>
-                            <option value="Отклонено">Отклонено</option>
-                        </select>
-                    </div>
-                    
-                    <div class="form-group">
-                        <label for="priority">Приоритет</label>
-                        <select id="priority">
-                            <option value="Низкий">Низкий</option>
-                            <option value="Средний">Средний</option>
-                            <option value="Высокий">Высокий</option>
-                            <option value="Критический">Критический</option>
-                        </select>
-                    </div>
-                </div>
-                
-                <div class="form-group">
-                    <label for="source">Источник</label>
-                    <input type="text" id="source">
-                </div>
-                
-                <div class="form-group">
-                    <label for="author">Автор</label>
-                    <input type="text" id="author">
-                </div>
-                
-                <div class="form-actions">
-                    <button type="submit" class="btn btn-primary">Сохранить</button>
-                    <button type="button" class="btn btn-secondary" id="cancelBtn">Отмена</button>
-                </div>
-            </form>
+        <section id="requirementWorkspace" class="trq-requirement-card" aria-label="Карточка требования" hidden></section>
         </div>
     </div>
 
-    <!-- Модальное окно для связей -->
-    <div id="linkModal" class="modal">
-        <div class="modal-content">
-            <span class="close">&times;</span>
-            <h2>Добавить связь</h2>
-            <form id="linkForm">
-                <input type="hidden" id="sourceRequirementId">
-                
-                <div class="form-group">
-                    <label for="targetRequirementId">Целевое требование</label>
-                    <select id="targetRequirementId" required>
-                        <!-- Заполнится через JavaScript -->
-                    </select>
-                </div>
-                
-                <div class="form-group">
-                    <label for="linkType">Тип связи</label>
-                    <select id="linkType" required>
-                        <option value="Реализует">Реализует</option>
-                        <option value="Зависит от">Зависит от</option>
-                        <option value="Противоречит">Противоречит</option>
-                    </select>
-                </div>
-                
-                <div class="form-actions">
-                    <button type="submit" class="btn btn-primary">Создать связь</button>
-                    <button type="button" class="btn btn-secondary" id="cancelLinkBtn">Отмена</button>
-                </div>
-            </form>
-        </div>
-    </div>
-
-    <!-- Модальное окно для детального просмотра требования -->
-    <div id="detailModal" class="modal">
-        <div class="modal-content modal-large">
-            <span class="close">&times;</span>
-            <h2 id="detailTitle">Детали требования</h2>
-            <div id="detailContent">
-                <!-- Содержимое будет загружено через JavaScript -->
-            </div>
-        </div>
-    </div>
-
-    <!-- Модальное окно для истории изменений -->
-    <div id="historyModal" class="modal">
-        <div class="modal-content modal-large">
-            <span class="close">&times;</span>
-            <h2>История изменений</h2>
-            <div id="historyContent">
-                <!-- История будет загружена через JavaScript -->
-            </div>
-        </div>
-    </div>
-    <script>
+{% endblock %}
+{% block scripts %}
+<script>
         window.CURRENT_PROJECT_ID = {{ project.id }};
+        window.FULL_REQUIREMENT_PAGE = {{ full_requirement|default(false)|tojson }};
+        window.NEW_REQUIREMENT_PAGE = {{ new_requirement|default(false)|tojson }};
+        window.INITIAL_REQUIREMENT_ID = {{ requirement_id|default(none)|tojson }};
+        window.CURRENT_PROJECT_PERMISSIONS = {{ permissions|list|tojson }};
+        window.CURRENT_USER_ID = {{ principal.user.id }};
     </script>
-    <script src="{{ url_for('static', path='js/main.js') }}"></script>
-</body>
-</html>
+    <script src="{{ static_url(request, 'js/main.js') }}"></script>
+    <script src="{{ static_url(request, 'js/traceability-matrix.js') }}"></script>
+    <script src="{{ static_url(request, 'js/graph-model.js') }}"></script>
+    <script src="{{ static_url(request, 'js/traceability-graph.js') }}"></script>
+    <script src="{{ static_url(request, 'js/requirement-form.js') }}"></script>
+    <script src="{{ static_url(request, 'js/discussion.js') }}"></script>
+    <script src="{{ static_url(request, 'js/approval-batch.js') }}"></script>
+    <script src="{{ static_url(request, 'js/approvals.js') }}"></script>
+    <script src="{{ static_url(request, 'js/requirement-links.js') }}"></script>
+    <script src="{{ static_url(request, 'js/jira-tasks.js') }}"></script>
+    <script src="{{ static_url(request, 'js/escalations.js') }}"></script>
+    <script src="{{ static_url(request, 'js/requirement-workspace.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}Пакетное решение — TraceReq{% endblock %}
+{% block content %}
+<header class="trq-page-header"><h1>Пакетное решение</h1><a class="btn btn-secondary" href="/project/{{ project.id }}">К требованиям</a></header>
+<section id="batchDecisionPage" aria-label="Пакетное решение"></section>
+{% endblock %}
+{% block scripts %}
+<script>
+window.CURRENT_PROJECT_ID = {{ project.id }};
+window.CURRENT_USER_ID = {{ principal.user.id }};
+window.CURRENT_PROJECT_PERMISSIONS = {{ permissions|list|tojson }};
+window.BATCH_DECISION_PAGE = true;
+</script>
+<script src="{{ static_url(request, 'js/approval-batch.js') }}"></script>
+{% endblock %}

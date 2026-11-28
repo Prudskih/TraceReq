@@ -1,7 +1,15 @@
-from fastapi import APIRouter
+from typing import Annotated
 
-from tracereq.application.commands import CreateRequirement, DeleteRequirement, UpdateRequirement
+from fastapi import APIRouter, Query, Response
+
+from tracereq.application.commands import (
+    CreateRequirement,
+    DeleteRequirement,
+    StartRequirementProposal,
+    UpdateRequirement,
+)
 from tracereq.domain.entities import HistoryEntry, Requirement
+from tracereq.domain.revisions import RequirementProposal, RequirementRevision
 from tracereq.web.dependencies import Requirements
 from tracereq.web.schemas import (
     HistoryOutput,
@@ -13,11 +21,59 @@ from tracereq.web.schemas import (
 router = APIRouter(prefix='/projects/{project_id}/requirements', tags=['Requirements'])
 
 
+@router.get('/{requirement_id}/editing-roles')
+def editing_roles(project_id: int, requirement_id: int, service: Requirements) -> list[str]:
+    return service.editing_roles(project_id, requirement_id)
+
+
 @router.get('', response_model=list[RequirementDetailsOutput])
-def list_requirements(project_id: int, service: Requirements) -> list[RequirementDetailsOutput]:
+def list_requirements(
+    project_id: int,
+    service: Requirements,
+    response: Response,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    requirement_type_id: Annotated[int | None, Query(gt=0)] = None,
+    status_id: Annotated[int | None, Query(gt=0)] = None,
+    priority_id: Annotated[int | None, Query(gt=0)] = None,
+    search: str = '',
+    pending_decision: bool = False,
+) -> list[RequirementDetailsOutput]:
+    filters = {
+        key: value
+        for key, value in {
+            'requirement_type_id': requirement_type_id,
+            'status_id': status_id,
+            'priority_id': priority_id,
+        }.items()
+        if value is not None
+    }
+    items, total = service.page(project_id, limit, offset, filters, search, pending_decision)
+    pending = service.pending_ids(project_id, [item.requirement.id for item in items])
+    response.headers['X-Total-Count'] = str(total)
     return [
-        RequirementDetailsOutput.from_details(item) for item in service.list_with_links(project_id)
+        RequirementDetailsOutput.from_details(item).model_copy(
+            update={'requires_my_decision': item.requirement.id in pending}
+        )
+        for item in items
     ]
+
+
+@router.get('/summary')
+def requirement_summary(
+    project_id: int,
+    service: Requirements,
+    status_id: Annotated[int | None, Query(gt=0)] = None,
+    priority_id: Annotated[int | None, Query(gt=0)] = None,
+    search: str = '',
+    pending_decision: bool = False,
+) -> dict:
+    filters = {
+        key: value
+        for key, value in {'status_id': status_id, 'priority_id': priority_id}.items()
+        if value is not None
+    }
+    return service.summary(project_id, filters, search, pending_decision)
 
 
 @router.post('', response_model=RequirementOutput, status_code=201)
@@ -35,7 +91,14 @@ def get_requirement(
     requirement_id: int,
     service: Requirements,
 ) -> RequirementDetailsOutput:
-    return RequirementDetailsOutput.from_details(service.details(project_id, requirement_id))
+    return RequirementDetailsOutput.from_details(
+        service.details(project_id, requirement_id)
+    ).model_copy(
+        update={
+            'requires_my_decision': requirement_id
+            in service.pending_ids(project_id, [requirement_id])
+        }
+    )
 
 
 @router.put('/{requirement_id}', response_model=RequirementOutput)
@@ -55,7 +118,7 @@ def delete_requirement(
     service: Requirements,
     command: DeleteRequirement | None = None,
 ) -> MessageOutput:
-    service.delete(project_id, requirement_id, command.deleted_by if command else None)
+    service.delete(project_id, requirement_id)
     return MessageOutput(message='Requirement deleted successfully')
 
 
@@ -66,3 +129,46 @@ def requirement_history(
     service: Requirements,
 ) -> list[HistoryEntry]:
     return service.history(project_id, requirement_id)
+
+
+@router.get('/{requirement_id}/proposals')
+def proposals(
+    project_id: int, requirement_id: int, service: Requirements
+) -> list[RequirementProposal]:
+    return service.proposals(project_id, requirement_id)
+
+
+@router.post('/{requirement_id}/proposals', status_code=201)
+def start_proposal(
+    project_id: int, requirement_id: int, command: StartRequirementProposal, service: Requirements
+) -> RequirementProposal:
+    return service.start_proposal(project_id, requirement_id, command)
+
+
+@router.put('/{requirement_id}/proposals/{proposal_id}')
+def save_proposal(
+    project_id: int,
+    requirement_id: int,
+    proposal_id: int,
+    command: UpdateRequirement,
+    service: Requirements,
+) -> RequirementRevision:
+    return service.save_proposal(project_id, requirement_id, proposal_id, command)
+
+
+@router.get('/{requirement_id}/revisions')
+def revisions(
+    project_id: int,
+    requirement_id: int,
+    service: Requirements,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    before_id: Annotated[int | None, Query(gt=0)] = None,
+) -> list[RequirementRevision]:
+    return service.revisions(project_id, requirement_id, limit, before_id)
+
+
+@router.get('/{requirement_id}/revisions/{revision_id}')
+def revision(
+    project_id: int, requirement_id: int, revision_id: int, service: Requirements
+) -> RequirementRevision:
+    return service.revision(project_id, requirement_id, revision_id)

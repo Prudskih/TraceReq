@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+{% block title %}Настройки проекта — TraceReq{% endblock %}
+{% block content %}
+<header class="trq-page-header"><h1>Настройки проекта</h1><button type="button" class="btn btn-secondary" id="editProjectSettings">Редактировать</button></header>
+<section class="trq-setting-section">
+  <h2>Основное</h2>
+  <div id="projectSettingsRead">
+    <dl><div class="trq-property"><dt>Название проекта</dt><dd id="projectSettingsName">{{ project.name }}</dd></div><div class="trq-property"><dt>Описание</dt><dd id="projectSettingsDescription">{{ project.description or 'Описание не задано' }}</dd></div></dl>
+  </div>
+  <form id="projectSettingsForm" hidden>
+    <div class="field"><label for="settingsName">Название *</label><input id="settingsName" required maxlength="200" value="{{ project.name }}"></div>
+    <div class="field"><label for="settingsDescription">Описание</label><textarea id="settingsDescription" rows="5">{{ project.description }}</textarea></div>
+    <p class="error-text" id="settingsError" role="alert" hidden></p>
+    <div class="trq-form-actions"><button class="btn btn-primary" type="submit">Сохранить</button><button class="btn btn-secondary" id="cancelProjectSettings" type="button">Отмена</button></div>
+  </form>
+  <p id="settingsSaved" role="status" hidden>Изменения сохранены</p>
+</section>
+{% if principal.session.is_system_admin %}
+<section class="trq-setting-section" id="jiraSettings">
+  <h2>Jira Cloud</h2>
+  <p id="jiraConnectionStatus" role="status">Загрузка подключения…</p>
+  <form id="jiraConnectForm">
+    <div class="field"><label for="jiraSite">Сайт Jira Cloud</label><input id="jiraSite" type="url" required maxlength="300" placeholder="https://example.atlassian.net"></div>
+    <div class="field"><label for="jiraProjectKey">Ключ проекта Jira</label><input id="jiraProjectKey" required maxlength="100" pattern="[A-Z][A-Z0-9_]*" placeholder="SCRUM"></div>
+    <p>Подключение даёт участникам этого проекта доступ к сведениям о привязанных задачах от имени разрешившей доступ учётной записи Atlassian.</p>
+    <button class="btn btn-primary" type="submit" id="jiraConnectButton" disabled>Подключить Jira</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script>window.SETTINGS_PROJECT_ID = {{ project.id }};</script><script src="{{ static_url(request, 'js/project-settings.js') }}"></script>{% if principal.session.is_system_admin %}<script src="{{ static_url(request, 'js/jira-settings.js') }}"></script>{% endif %}{% endblock %}

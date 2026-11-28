@@ -4,8 +4,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from tracereq.domain.enums import LinkType, Priority, RequirementStatus, RequirementType
-
 
 @dataclass(frozen=True, slots=True)
 class Project:
@@ -21,13 +19,22 @@ class Requirement:
     project_id: int
     title: str
     description: str
-    requirement_type: RequirementType
-    status: RequirementStatus
-    priority: Priority
+    requirement_type: str
+    status: str
+    priority: str
     source: str
     author: str
     created_at: datetime | None
     updated_at: datetime | None
+    author_user_id: int | None = None
+    requirement_type_id: int | None = None
+    priority_id: int | None = None
+    status_id: int | None = None
+    sources: tuple['RequirementSource', ...] = ()
+    creator_role: str = 'legacy'
+    primary_proposal_id: int | None = None
+    active_revision_id: int | None = None
+    has_open_escalation: bool = False
 
     def snapshot(self) -> dict[str, Any]:
         """Совместимый с существующим JSON-журналом снимок требования."""
@@ -36,11 +43,18 @@ class Requirement:
             'project_id': self.project_id,
             'title': self.title,
             'description': self.description,
-            'requirement_type': self.requirement_type.value,
-            'status': self.status.value,
-            'priority': self.priority.value,
+            'requirement_type': self.requirement_type,
+            'status': self.status,
+            'priority': self.priority,
+            'requirement_type_id': self.requirement_type_id,
+            'priority_id': self.priority_id,
+            'status_id': self.status_id,
+            'sources': [
+                {'user_id': item.user_id, 'username': item.username} for item in self.sources
+            ],
             'source': self.source,
             'author': self.author,
+            'author_user_id': self.author_user_id,
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'updated_at': self.updated_at.isoformat() if self.updated_at else None,
         }
@@ -51,7 +65,15 @@ class Link:
     id: int
     source_requirement_id: int
     target_requirement_id: int
-    link_type: LinkType
+    link_type: str
+    link_type_id: int | None = None
+    is_symmetric: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RequirementSource:
+    user_id: int
+    username: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,13 +85,7 @@ class HistoryEntry:
     change_type: str | None
     old_values: dict[str, Any] | None
     new_values: dict[str, Any] | None
-
-
-@dataclass(frozen=True, slots=True)
-class RequirementDraft:
-    title: str
-    requirement_type: RequirementType
-    description: str = ''
+    changed_by_user_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,7 +103,11 @@ class TraceabilityReport:
     def matrix(self) -> dict[int, dict[int, str]]:
         result: dict[int, dict[int, str]] = {}
         for link in self.links:
-            result.setdefault(link.source_requirement_id, {})[link.target_requirement_id] = (
-                link.link_type.value
+            result.setdefault(link.source_requirement_id, {})[link.target_requirement_id] = str(
+                link.link_type
             )
+            if link.is_symmetric:
+                result.setdefault(link.target_requirement_id, {})[link.source_requirement_id] = str(
+                    link.link_type
+                )
         return result

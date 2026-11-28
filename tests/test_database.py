@@ -40,7 +40,7 @@ def test_relative_sqlite_path_and_foreign_keys(tmp_path):
         engine.dispose()
 
 
-def test_legacy_schema_is_usable_without_migration(tmp_path):
+def test_legacy_schema_is_untouched_and_unauthenticated_access_is_closed(tmp_path):
     settings = Settings(
         _env_file=None, database_url=f'sqlite:///{(tmp_path / "legacy.db").as_posix()}'
     )
@@ -65,15 +65,10 @@ def test_legacy_schema_is_usable_without_migration(tmp_path):
         for statement in statements:
             connection.execute(text(statement))
     engine.dispose()
+    path = tmp_path / 'legacy.db'
+    before = path.read_bytes()
     with TestClient(create_app(settings)) as client:
-        assert client.get('/api/projects').json()[0]['name'] == 'Legacy'
-        assert (
-            client.get('/api/projects/1/requirements/1').json()['requirement_type']
-            == 'Бизнес-требование'
-        )
-        assert (
-            client.put('/api/projects/1/requirements/1', json={'title': 'Updated'}).status_code
-            == 200
-        )
-        assert len(client.get('/api/projects/1/requirements/1/history').json()) == 1
-        assert client.delete('/api/projects/1').status_code == 200
+        assert client.get('/').status_code == 200
+        assert client.get('/api/projects').status_code == 401
+        assert client.get('/api/projects/1/requirements/1').status_code == 401
+    assert path.read_bytes() == before

@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+{% block title %}Участники — TraceReq{% endblock %}
+{% block content %}
+<header class="trq-page-header"><h1>Участники</h1><button id="addMember" class="btn btn-primary" disabled>Добавить участника</button></header>
+<div class="trq-toolbar"><label for="accessSearch">Поиск</label><input id="accessSearch" type="search" class="trq-search" placeholder="Имя или логин" disabled></div>
+<p id="accessError" role="alert"></p>
+<div id="membersList" aria-live="polite">Загрузка участников…</div>
+<div id="accessPaging" class="trq-toolbar"></div>
+<button id="accessRetry" class="btn btn-secondary" hidden>Повторить загрузку</button>
+<dialog id="accessDialog" class="trq-access-dialog" aria-labelledby="accessDialogTitle"></dialog>
+{% endblock %}
+{% block scripts %}
+<script>
+window.ACCESS_PROJECT_ID = {{ project.id }};
+window.CAN_ASSIGN_ROLES = {{ can_assign_roles|tojson }};
+window.PROJECT_ROLE_OPTIONS = {{ role_options|tojson }};
+</script>
+<script src="{{ static_url(request, 'js/access.js') }}"></script>
+{% endblock %}

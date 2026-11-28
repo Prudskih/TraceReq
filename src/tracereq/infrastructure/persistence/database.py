@@ -12,6 +12,8 @@ from tracereq.settings import Settings
 
 def create_database_engine(settings: Settings) -> Engine:
     url = make_url(settings.database_url)
+    if url.drivername == 'postgresql':
+        url = url.set(drivername='postgresql+psycopg')
     if url.get_backend_name() != 'sqlite':
         return create_engine(url, pool_pre_ping=True)
 

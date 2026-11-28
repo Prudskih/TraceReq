@@ -15,12 +15,18 @@ const modalError = document.getElementById('modalError');
 
 let mode = 'create';   // create | edit
 let editingId = null;
+let projectItems = [];
+let originalProject = {name: '', description: ''};
+TraceReqAuth.protectDraft(
+  () => modalBackdrop.getAttribute('aria-hidden') === 'false' && (inputName.value !== originalProject.name || inputDesc.value !== originalProject.description),
+  () => modalBackdrop.getAttribute('aria-hidden') === 'false' && btnSave.disabled
+);
 
 /* -------------------- helpers -------------------- */
 
 function showError(msg) {
   modalError.textContent = msg || '';
-  modalError.style.display = msg ? 'block' : 'none';
+  modalError.hidden = !msg;
 }
 
 function openModalCreate() {
@@ -29,8 +35,11 @@ function openModalCreate() {
   modalTitle.textContent = 'Создать проект';
   inputName.value = '';
   inputDesc.value = '';
+  originalProject = {name: inputName.value, description: inputDesc.value};
   showError('');
+  modalBackdrop.setAttribute('aria-hidden', 'false');
   modalBackdrop.style.display = 'flex';
+  modalBackdrop.showModal();
   inputName.focus();
 }
 
@@ -40,17 +49,25 @@ function openModalEdit(project) {
   modalTitle.textContent = 'Редактировать проект';
   inputName.value = project.name || '';
   inputDesc.value = project.description || '';
+  originalProject = {name: inputName.value, description: inputDesc.value};
   showError('');
+  modalBackdrop.setAttribute('aria-hidden', 'false');
   modalBackdrop.style.display = 'flex';
+  modalBackdrop.showModal();
   inputName.focus();
 }
 
-function closeModal() {
+function closeModal(force = false) {
+  if (!force && btnSave.disabled) return;
+  const dirty = inputName.value !== originalProject.name || inputDesc.value !== originalProject.description;
+  if (!force && dirty && !window.confirm('Отбросить несохранённые изменения?')) return;
   modalBackdrop.style.display = 'none';
+  modalBackdrop.setAttribute('aria-hidden', 'true');
+  modalBackdrop.close();
 }
 
 async function apiJson(url, options = {}) {
-  const response = await fetch(url, {
+  const response = await window.TraceReqAuth.fetch(url, {
     headers: { 'Content-Type': 'application/json' },
     ...options,
   });
@@ -80,36 +97,32 @@ function escapeHtml(text) {
 
 /* -------------------- render -------------------- */
 
-function renderProjectCard(project) {
-  return `
-    <div class="requirement-card">
-      <div class="requirement-title">${escapeHtml(project.name)}</div>
-      <div class="requirement-description">${escapeHtml(project.description || '')}</div>
-      <div class="actions" style="margin-top:12px; display:flex; gap:8px;">
-        <button class="btn btn-primary" data-action="open" data-id="${project.id}">Открыть</button>
-        <button class="btn btn-secondary" data-action="edit" data-id="${project.id}">Редактировать</button>
-        <button class="btn btn-danger" data-action="delete" data-id="${project.id}">Удалить</button>
-      </div>
-    </div>
-  `;
+function renderProjects() {
+  const search = document.getElementById('projectSearch').value.trim().toLocaleLowerCase('ru');
+  const projects = projectItems.filter(project => `${project.name} ${project.description}`.toLocaleLowerCase('ru').includes(search));
+  if (!projects.length) {
+    const message = search ? 'Проекты не найдены. Измените поиск.' : 'Нет доступных проектов. Создайте проект или обратитесь к администратору для получения доступа.';
+    elGrid.innerHTML = `<p class="trq-list-status">${message}</p>`;
+    return;
+  }
+  const labels = window.PROJECT_ROLE_LABELS || {};
+  elGrid.innerHTML = `<table class="trq-table" aria-label="Доступные проекты"><thead><tr><th style="width:29%">Название</th><th>Описание</th><th style="width:185px">Мои роли</th><th style="width:95px">Действия</th></tr></thead><tbody>${projects.map(project => {
+    const roles = (project.roles || []).map(role => labels[role] || role);
+    if (window.IS_SYSTEM_ADMIN) roles.unshift('Системный администратор');
+    return `<tr><td><a href="/project/${project.id}">${escapeHtml(project.name)}</a></td><td>${escapeHtml(project.description)}</td><td class="trq-role-cell">${roles.map(escapeHtml).join('<br>') || '—'}</td><td>${project.permissions.includes('delete_project') ? `<button type="button" class="btn btn-danger btn-small" data-action="delete" data-id="${project.id}">Удалить</button>` : '—'}</td></tr>`;
+  }).join('')}</tbody></table><p class="trq-list-status">Показано проектов: ${projects.length}</p>`;
 }
 
 async function loadProjects() {
-  elGrid.innerHTML = '<p style="padding:20px;color:#7f8c8d;">Загрузка проектов...</p>';
-
-  const projects = await apiJson(`${API_BASE}/projects`);
-
-  if (!projects.length) {
-    elGrid.innerHTML = '<p style="padding:20px;color:#7f8c8d;">Проектов пока нет</p>';
-    return;
-  }
-
-  elGrid.innerHTML = projects.map(renderProjectCard).join('');
+  elGrid.innerHTML = '<p class="trq-list-status">Загрузка проектов…</p>';
+  projectItems = await apiJson(`${API_BASE}/projects`);
+  renderProjects();
 }
 
 /* -------------------- actions -------------------- */
 
 async function saveProject() {
+  if (btnSave.disabled) return;
   const name = inputName.value.trim();
   const description = inputDesc.value.trim();
 
@@ -119,6 +132,8 @@ async function saveProject() {
   }
 
   btnSave.disabled = true;
+  inputName.disabled = true;
+  inputDesc.disabled = true;
   showError('');
 
   try {
@@ -134,12 +149,14 @@ async function saveProject() {
       });
     }
 
-    closeModal();
+    closeModal(true);
     await loadProjects();
   } catch (e) {
     showError(e.payload?.error || 'Ошибка сохранения проекта');
   } finally {
     btnSave.disabled = false;
+    inputName.disabled = false;
+    inputDesc.disabled = false;
   }
 }
 
@@ -156,10 +173,12 @@ async function deleteProject(id) {
 
 /* -------------------- events -------------------- */
 
-btnCreate.addEventListener('click', openModalCreate);
-btnCloseModal.addEventListener('click', closeModal);
-btnCancel.addEventListener('click', closeModal);
-btnSave.addEventListener('click', saveProject);
+btnCreate?.addEventListener('click', openModalCreate);
+btnCloseModal.addEventListener('click', () => closeModal());
+btnCancel.addEventListener('click', () => closeModal());
+document.getElementById('projectForm').addEventListener('submit', event => { event.preventDefault(); saveProject(); });
+document.getElementById('projectSearch').addEventListener('input', renderProjects);
+modalBackdrop.addEventListener('cancel', event => { event.preventDefault(); closeModal(); });
 
 modalBackdrop.addEventListener('click', (e) => {
   if (e.target === modalBackdrop) closeModal();
@@ -192,5 +211,5 @@ elGrid.addEventListener('click', async (e) => {
 /* -------------------- init -------------------- */
 
 loadProjects().catch(err => {
-  elGrid.innerHTML = `<p style="padding:20px;color:#c0392b;">${escapeHtml(err.message)}</p>`;
+  elGrid.innerHTML = `<p class="trq-list-status" role="alert">${escapeHtml(err.message)}</p>`;
 });

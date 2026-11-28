@@ -8,13 +8,51 @@ function projectApi(path) {
 }
 
 let allRequirements = [];
-let currentView = 'grid';
-let mindMapNetwork = null;
+let requirementOffset = 0;
+let requirementTotal = 0;
+let requirementLoad = 0;
+let requirementPageSize = 25;
+let requirementTypes = [];
+let requirementTypeCounts = {};
+let pendingDecisionsOnly = false;
+let selectedRequirementId = null;
+let restoredRequirementState = {};
+const requirementStorageKey = `tracereq:list:${window.CURRENT_USER_ID}:${window.CURRENT_PROJECT_ID}`;
+function saveRequirementListState() {
+    try { sessionStorage.setItem(requirementStorageKey, JSON.stringify({
+        ...getFilterValues(), search: document.getElementById('requirementSearch').value,
+        offset: requirementOffset, size: requirementPageSize, pending: pendingDecisionsOnly,
+        scroll: window.scrollY, selectedId: selectedRequirementId,
+    })); } catch (_) {}
+}
 
+let currentView = 'grid';
 // Инициализация при загрузке страницы
+const projectPermissions = new Set(window.CURRENT_PROJECT_PERMISSIONS || []);
+function canProject(permission) { return projectPermissions.has(permission); }
+
 document.addEventListener('DOMContentLoaded', function() {
-    loadRequirements();
+    if (window.FULL_REQUIREMENT_PAGE) { setupEventListeners(); return; }
+    try { restoredRequirementState = JSON.parse(sessionStorage.getItem(requirementStorageKey) || '{}') || {}; } catch (_) {}
+    selectedRequirementId = Number.isSafeInteger(restoredRequirementState.selectedId) ? restoredRequirementState.selectedId : null;
+    requirementPageSize = restoredRequirementState.size === 50 ? 50 : 25;
+    requirementOffset = Number.isSafeInteger(restoredRequirementState.offset) && restoredRequirementState.offset > 0 ? restoredRequirementState.offset : 0;
+    pendingDecisionsOnly = !!restoredRequirementState.pending && canProject('decide_approval');
+    document.getElementById('requirementSearch').value = typeof restoredRequirementState.search === 'string' ? restoredRequirementState.search : '';
+    document.getElementById('exportMatrixBtn').hidden = true;
+    const initialView = new URLSearchParams(window.location.search).get('view');
+    loadFilterCatalogs().then(() => {
+        if (['matrix', 'mindmap'].includes(initialView)) switchView(initialView);
+        else return loadRequirements().then(() => {
+            const scroll = restoredRequirementState.scroll;
+            if (Number.isFinite(scroll) && scroll >= 0) window.scrollTo(0, scroll);
+        });
+    }).catch(error => alert(error.message));
     setupEventListeners();
+    window.addEventListener('pagehide', saveRequirementListState);
+    const pager = document.createElement('div');
+    pager.id = 'requirementPager';
+    document.getElementById('requirementsGrid').after(pager);
 });
 
 
@@ -26,30 +64,10 @@ function setupEventListeners() {
     });
     
     // Кнопки экспорта
-    document.getElementById('exportBtn').addEventListener('click', function() {
-        exportToExcel();
-    });
-    
     document.getElementById('exportMatrixBtn').addEventListener('click', function() {
         exportMatrixToExcel();
     });
 
-    const importDocxBtn = document.getElementById('importDocxBtn');
-    const importDocxInput = document.getElementById('importDocxInput');
-
-    if (importDocxBtn && importDocxInput) {
-        importDocxBtn.addEventListener('click', function() {
-            importDocxInput.click();
-        });
-
-        importDocxInput.addEventListener('change', function(event) {
-            const [file] = event.target.files || [];
-            if (!file) return;
-            importRequirementsFromDocx(file);
-            importDocxInput.value = '';
-        });
-    }
-    
     // Переключение представлений
     document.getElementById('gridViewBtn').addEventListener('click', function() {
         switchView('grid');
@@ -63,34 +81,25 @@ function setupEventListeners() {
         switchView('mindmap');
     });
     
-    // Закрытие модальных окон
-    document.querySelectorAll('.close').forEach(closeBtn => {
-        closeBtn.addEventListener('click', function() {
-            this.closest('.modal').style.display = 'none';
-        });
+    let searchTimer;
+    document.getElementById('requirementSearch').addEventListener('input', () => {
+        clearTimeout(searchTimer); ++requirementLoad; requirementOffset = 0;
+        searchTimer = setTimeout(loadRequirements, 250);
     });
-    
-    // Отмена в формах
-    document.getElementById('cancelBtn').addEventListener('click', function() {
-        document.getElementById('requirementModal').style.display = 'none';
-    });
-    
-    document.getElementById('cancelLinkBtn').addEventListener('click', function() {
-        document.getElementById('linkModal').style.display = 'none';
-    });
-    
-    // Обработка формы требования
-    document.getElementById('requirementForm').addEventListener('submit', function(e) {
-        e.preventDefault();
-        saveRequirement();
-    });
-
+    function togglePending() {
+        pendingDecisionsOnly = !pendingDecisionsOnly; requirementOffset = 0;
+        if (pendingDecisionsOnly) document.getElementById('filterType').value = '';
+        loadRequirements();
+    }
+    document.getElementById('pendingDecisionFilter').addEventListener('click', togglePending);
+    document.getElementById('showPendingDecisions').addEventListener('click', togglePending);
     // Фильтры требований
     ['filterType', 'filterStatus', 'filterPriority'].forEach(filterId => {
         const filter = document.getElementById(filterId);
         if (filter) {
             filter.addEventListener('change', function() {
-                applyFilters();
+                requirementOffset = 0;
+                loadRequirements();
             });
         }
     });
@@ -102,26 +111,26 @@ function setupEventListeners() {
         });
     }
     
-    // Обработка формы связи
-    document.getElementById('linkForm').addEventListener('submit', function(e) {
-        e.preventDefault();
-        saveLink();
-    });
-    
-    // Закрытие модальных окон при клике вне их
-    window.addEventListener('click', function(event) {
-        const modals = document.querySelectorAll('.modal');
-        modals.forEach(modal => {
-            if (event.target === modal) {
-                modal.style.display = 'none';
-            }
-        });
-    });
 }
 
 // Переключение представлений
 function switchView(viewName) {
     currentView = viewName;
+    document.getElementById('addRequirementBtn').hidden = viewName !== 'grid' || !(canProject('create_requirement') || canProject('suggest_requirement'));
+    document.getElementById('workspaceViewTitle').textContent = {grid:'Требования',matrix:'Матрица трассировки',mindmap:'Граф связей'}[viewName];
+    document.getElementById('requirementTypeNav').hidden = viewName !== 'grid';
+    document.getElementById('exportMatrixBtn').hidden = viewName !== 'matrix' || !canProject('export_matrix');
+    document.querySelector('.export-actions').hidden = viewName !== 'matrix' || !canProject('export_matrix');
+    const viewUrl = new URL(window.location.href);
+    if (viewName === 'grid') viewUrl.searchParams.delete('view');
+    else viewUrl.searchParams.set('view', viewName);
+    window.history.replaceState(null, '', viewUrl);
+    document.querySelectorAll('.trq-nav a').forEach(link => {
+        const target = new URL(link.href);
+        if (target.pathname === viewUrl.pathname && (target.searchParams.get('view') || 'grid') === viewName) link.setAttribute('aria-current', 'page');
+        else link.removeAttribute('aria-current');
+    });
+    ++requirementLoad;
     
     // Обновление кнопок
     document.querySelectorAll('.btn-view').forEach(btn => btn.classList.remove('active'));
@@ -140,7 +149,7 @@ function switchView(viewName) {
     
     if (viewName === 'grid') {
         document.getElementById('gridView').classList.add('active');
-        applyFilters();
+        loadRequirements();
     } else if (viewName === 'matrix') {
         document.getElementById('matrixView').classList.add('active');
         displayMatrix();
@@ -152,9 +161,43 @@ function switchView(viewName) {
 
 // Загрузка всех требований
 async function loadRequirements() {
+    if (window.FULL_REQUIREMENT_PAGE) return;
+    if (currentView === 'matrix') return displayMatrix();
+    if (currentView === 'mindmap') return displayMindMap();
+    const generation = ++requirementLoad;
     try {
-        const response = await fetch(projectApi('/requirements'));
-        allRequirements = await response.json();
+        const params = new URLSearchParams({limit: String(requirementPageSize), offset: String(requirementOffset)});
+        if (document.getElementById('requirementSearch').value.trim()) params.set('search', document.getElementById('requirementSearch').value.trim());
+        if (pendingDecisionsOnly) params.set('pending_decision', 'true');
+        saveRequirementListState();
+        document.getElementById('requirementListError').hidden = true;
+        for (const [field, id] of [['requirement_type_id', 'filterType'], ['status_id', 'filterStatus'], ['priority_id', 'filterPriority']]) {
+            const value = document.getElementById(id).value;
+            if (value) params.set(field, value);
+        }
+        const summaryParams = new URLSearchParams(params);
+        for (const key of ['limit', 'offset', 'requirement_type_id']) summaryParams.delete(key);
+        const [response, summaryResponse] = await Promise.all([
+            TraceReqAuth.fetch(projectApi('/requirements?' + params)),
+            TraceReqAuth.fetch(projectApi('/requirements/summary?' + summaryParams)),
+        ]);
+        if (!response.ok || !summaryResponse.ok) throw new Error('Не удалось загрузить список требований.');
+        const [items, summary] = await Promise.all([response.json(), summaryResponse.json()]);
+        if (generation !== requirementLoad || currentView !== 'grid') return;
+        requirementTotal = Number(response.headers.get('X-Total-Count'));
+        if (requirementOffset >= requirementTotal && requirementOffset > 0) {
+            requirementOffset = Math.max(0, Math.ceil(requirementTotal / requirementPageSize) - 1) * requirementPageSize;
+            return loadRequirements();
+        }
+        requirementTypeCounts = summary.types;
+        renderRequirementTypes(summary.total);
+        const notice = document.getElementById('pendingDecisionNotice');
+        notice.hidden = !summary.pending_count;
+        document.getElementById('pendingDecisionCount').textContent = summary.pending_count;
+        document.getElementById('showPendingDecisions').textContent = pendingDecisionsOnly ? 'Показать все' : 'Показать';
+        document.getElementById('pendingDecisionFilter').setAttribute('aria-pressed', String(pendingDecisionsOnly));
+        allRequirements = items;
+        renderRequirementPager();
         if (currentView === 'grid') {
             applyFilters();
         } else if (currentView === 'matrix') {
@@ -163,25 +206,58 @@ async function loadRequirements() {
             displayMindMap();
         }
     } catch (error) {
+        if (generation !== requirementLoad || currentView !== 'grid') return;
         console.error('Ошибка загрузки требований:', error);
-        alert('Ошибка загрузки требований');
+        const message = document.getElementById('requirementListError');
+        message.textContent = error.message; message.hidden = false;
     }
 }
 
 // Отображение требований в сетке
 function displayRequirements(requirements, emptyMessage = 'Нет требований. Добавьте первое требование.') {
     const grid = document.getElementById('requirementsGrid');
-    grid.innerHTML = '';
-    
-    if (requirements.length === 0) {
-        grid.innerHTML = `<p style="text-align: center; color: #7f8c8d; padding: 40px;">${emptyMessage}</p>`;
-        return;
+    grid.replaceChildren();
+    const selectedType = requirementTypes.find(item => String(item.id) === document.getElementById('filterType').value);
+    document.getElementById('requirementListTitle').textContent = selectedType?.name || 'Все требования';
+    if (!requirements.length) {
+        const message = document.createElement('p'); message.className = 'trq-list-status'; message.textContent = emptyMessage; grid.append(message); return;
     }
-    
-    requirements.forEach(requirement => {
-        const card = createRequirementCard(requirement);
-        grid.appendChild(card);
+    const table = document.createElement('table'); table.className = 'trq-table trq-requirements-table'; table.setAttribute('aria-label', 'Требования');
+    const head = table.createTHead().insertRow();
+    const headers = [...(canProject('decide_approval') ? [''] : []), 'ID', 'Название', 'Статус', 'Приоритет', 'Связи'];
+    headers.forEach(text => { const cell = document.createElement('th'); cell.textContent = text; head.append(cell); });
+    const body = table.createTBody();
+    requirements.forEach(req => {
+        const row = body.insertRow(); row.dataset.requirementId = req.id; row.classList.toggle('selected', selectedRequirementId === req.id);
+        if (canProject('decide_approval')) ApprovalWorkflow.selectionControl(req, row.insertCell(), true);
+        row.insertCell().textContent = `#${req.id}`;
+        const title = row.insertCell(); const wrap = document.createElement('div'); wrap.className = 'trq-title-cell'; title.append(wrap);
+        const entry = requirementTypes.find(type => type.id === req.requirement_type_id);
+        if (entry) { const badge = document.createElement('span'); badge.className = 'trq-type-badge'; badge.textContent = entry.short_label || ''; badge.setAttribute('aria-label', entry.name); if (/^#[0-9a-f]{6}$/i.test(entry.color || '')) badge.style.setProperty('--type-color', entry.color); wrap.append(badge); }
+        const open = document.createElement('button'); open.type = 'button'; open.className = 'trq-text-button trq-requirement-title'; open.textContent = req.title; open.title = req.title;
+        open.onclick = async () => { if (await viewRequirementDetail(req.id)) selectedRequirementId = req.id; }; wrap.append(open);
+        if (req.requires_my_decision) { const pending = document.createElement('button'); pending.type = 'button'; pending.className = 'trq-decision-marker'; pending.textContent = '!'; pending.setAttribute('aria-label', 'Требуется ваше решение'); pending.title = 'Требуется ваше решение'; pending.onclick = () => viewRequirementDetail(req.id, {tab:'approval', pending:true}); wrap.append(pending); }
+        if (req.has_open_escalation) { const mark = document.createElement('span'); mark.className = 'trq-escalation-marker'; mark.textContent = 'Эскалация'; wrap.append(mark); }
+        row.insertCell().textContent = req.status; row.insertCell().textContent = req.priority;
+        const ids = new Set([...req.outgoing_links, ...req.incoming_links].map(link => link.id));
+        const count = document.createElement('button'); count.type = 'button'; count.className = 'trq-text-button'; count.textContent = String(ids.size); count.setAttribute('aria-label', `Связи требования #${req.id}: ${ids.size}`);
+        count.onclick = () => viewRequirementDetail(req.id, {tab:'links'});
+        row.insertCell().append(count);
     });
+    grid.append(table);
+}
+function renderRequirementTypes(total) {
+    const nav = document.getElementById('requirementTypeNav'); nav.replaceChildren();
+    for (const type of [{id:'',name:'Все требования',short_label:'',color:'#6e8396'}, ...requirementTypes]) {
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'trq-type-choice';
+        const current = document.getElementById('filterType').value;
+        button.setAttribute('aria-pressed', String(current === String(type.id)));
+        const dot = document.createElement('span'); dot.className = 'trq-type-dot'; if (/^#[0-9a-f]{6}$/i.test(type.color || '')) dot.style.backgroundColor = type.color;
+        const name = document.createElement('span'); name.textContent = type.name + (type.is_active === false ? ' (отключено)' : '');
+        const count = document.createElement('span'); count.className = 'trq-type-count'; count.textContent = type.id === '' ? total : (requirementTypeCounts[type.id] || 0);
+        button.append(dot, name, count); button.onclick = () => { document.getElementById('filterType').value = type.id; requirementOffset = 0; if (currentView !== 'grid') switchView('grid'); else loadRequirements(); };
+        nav.append(button);
+    }
 }
 
 function getFilterValues() {
@@ -192,16 +268,35 @@ function getFilterValues() {
     };
 }
 
+async function loadFilterCatalogs() {
+    await Promise.all([['requirement_type', 'filterType'], ['status', 'filterStatus'], ['priority', 'filterPriority']].map(async ([kind, id]) => {
+        const response = await TraceReqAuth.fetch(projectApi(`/catalogs/${kind}`));
+        if (!response.ok) throw new Error('Ошибка справочника');
+        const items = await response.json();
+        const select = document.getElementById(id);
+        select.replaceChildren(new Option('Все', ''));
+        items.forEach(item => select.add(new Option(item.name + (item.is_active ? '' : ' (отключено)'), item.id)));
+        if (kind === 'requirement_type') requirementTypes = items;
+        const key = {requirement_type:'type',status:'status',priority:'priority'}[kind];
+        const saved = restoredRequirementState[key];
+        if ([...select.options].some(option => option.value === String(saved))) select.value = String(saved);
+        else if (kind === 'requirement_type' && saved === undefined) select.value = String(items.find(item => item.is_active)?.id || '');
+    }));
+}
+function renderRequirementPager() {
+    const pager = document.getElementById('requirementPager');
+    if (!pager) return;
+    pager.replaceChildren();
+    const previous = document.createElement('button'); previous.textContent = 'Назад'; previous.disabled = requirementOffset === 0;
+    const next = document.createElement('button'); next.textContent = 'Далее'; next.disabled = requirementOffset + requirementPageSize >= requirementTotal;
+    previous.onclick = () => { requirementOffset = Math.max(0, requirementOffset - requirementPageSize); loadRequirements(); };
+    next.onclick = () => { requirementOffset += requirementPageSize; loadRequirements(); };
+    const label = document.createElement('span'); label.textContent = ` ${requirementTotal ? requirementOffset + 1 : 0}–${Math.min(requirementOffset + requirementPageSize, requirementTotal)} из ${requirementTotal} · Страница ${Math.floor(requirementOffset / requirementPageSize) + 1} из ${Math.max(1, Math.ceil(requirementTotal / requirementPageSize))} `;
+    const size = document.createElement('select'); size.setAttribute('aria-label', 'Требований на странице'); [25, 50].forEach(value => size.add(new Option(String(value), value, false, value === requirementPageSize))); size.onchange = () => { requirementPageSize = Number(size.value); requirementOffset = 0; loadRequirements(); };
+    pager.append(previous, label, next, document.createTextNode(' На странице: '), size);
+}
 function applyFilters() {
-    const { type, status, priority } = getFilterValues();
-    const filteredRequirements = allRequirements.filter(req => {
-        const matchesType = !type || req.requirement_type === type;
-        const matchesStatus = !status || req.status === status;
-        const matchesPriority = !priority || req.priority === priority;
-        return matchesType && matchesStatus && matchesPriority;
-    });
-
-    displayRequirements(filteredRequirements, 'Нет требований по выбранным фильтрам.');
+    displayRequirements(allRequirements, 'Нет требований по выбранным фильтрам.');
 }
 
 function resetFilters() {
@@ -212,486 +307,27 @@ function resetFilters() {
     if (filterType) filterType.value = '';
     if (filterStatus) filterStatus.value = '';
     if (filterPriority) filterPriority.value = '';
+    document.getElementById('requirementSearch').value = '';
+    pendingDecisionsOnly = false;
 
-    applyFilters();
-}
-
-// Создание карточки требования
-function createRequirementCard(requirement) {
-    const card = document.createElement('div');
-    card.className = 'requirement-card';
-    card.dataset.id = requirement.id;
-    card.style.cursor = 'pointer';
-    card.addEventListener('click', function(e) {
-        if (!e.target.closest('.requirement-actions') && !e.target.closest('button')) {
-            viewRequirementDetail(requirement.id);
-        }
-    });
-    
-    const statusClass = getStatusClass(requirement.status);
-    const priorityClass = getPriorityClass(requirement.priority);
-    
-    // Формирование списка связей
-    let linksHtml = '';
-    if (requirement.outgoing_links && requirement.outgoing_links.length > 0) {
-        linksHtml += '<div class="requirement-links"><strong>Исходящие связи:</strong>';
-        requirement.outgoing_links.forEach(link => {
-            const linkClass = getLinkTypeClass(link.link_type);
-            linksHtml += `<div class="link-item clickable" onclick="event.stopPropagation(); viewRequirementDetail(${link.target_requirement_id})">
-                <span class="link-type ${linkClass}">${escapeHtml(link.link_type)}</span>
-                → Требование #${link.target_requirement_id}
-            </div>`;
-        });
-        linksHtml += '</div>';
-    }
-    
-    if (requirement.incoming_links && requirement.incoming_links.length > 0) {
-        linksHtml += '<div class="requirement-links"><strong>Входящие связи:</strong>';
-        requirement.incoming_links.forEach(link => {
-            const linkClass = getLinkTypeClass(link.link_type);
-            linksHtml += `<div class="link-item clickable" onclick="event.stopPropagation(); viewRequirementDetail(${link.source_requirement_id})">
-                <span class="link-type ${linkClass}">${escapeHtml(link.link_type)}</span>
-                ← Требование #${link.source_requirement_id}
-            </div>`;
-        });
-        linksHtml += '</div>';
-    }
-    
-    card.innerHTML = `
-        <div class="requirement-card-header">
-            <span class="requirement-id">#${requirement.id}</span>
-            <div class="requirement-actions" onclick="event.stopPropagation()">
-                <button class="btn btn-small btn-primary" onclick="editRequirement(${requirement.id})">Изменить</button>
-                <button class="btn btn-small btn-danger" onclick="deleteRequirement(${requirement.id})">Удалить</button>
-            </div>
-        </div>
-        <div class="requirement-title">${escapeHtml(requirement.title)}</div>
-        <div class="requirement-description">${escapeHtml(requirement.description || '')}</div>
-        <div class="requirement-meta">
-            <span class="badge badge-type">${escapeHtml(requirement.requirement_type)}</span>
-            <span class="badge badge-status ${statusClass}">${escapeHtml(requirement.status)}</span>
-            <span class="badge badge-priority ${priorityClass}">${escapeHtml(requirement.priority)}</span>
-        </div>
-        ${linksHtml}
-        <div class="requirement-info">
-            ${requirement.author ? `<div>Автор: ${escapeHtml(requirement.author)}</div>` : ''}
-            ${requirement.source ? `<div>Источник: ${escapeHtml(requirement.source)}</div>` : ''}
-            ${requirement.created_at ? `<div>Создано: ${formatDate(requirement.created_at)}</div>` : ''}
-        </div>
-        <div class="requirement-actions" style="margin-top: 10px;" onclick="event.stopPropagation()">
-            <button class="btn btn-small btn-secondary" onclick="openLinkModal(${requirement.id})">Добавить связь</button>
-            <button class="btn btn-small btn-secondary" onclick="viewHistory(${requirement.id})">История</button>
-        </div>
-    `;
-    
-    return card;
-}
-
-// Получение класса для типа связи
-function getLinkTypeClass(linkType) {
-    const classMap = {
-        'Реализует': 'implements',
-        'Зависит от': 'depends',
-        'Противоречит': 'contradicts'
-    };
-    return classMap[linkType] || '';
-}
-
-// Получение класса для статуса
-function getStatusClass(status) {
-    const statusMap = {
-        'Утверждено': 'approved',
-        'В работе': 'in-progress',
-        'Отклонено': 'rejected'
-    };
-    return statusMap[status] || '';
-}
-
-// Получение класса для приоритета
-function getPriorityClass(priority) {
-    const priorityMap = {
-        'Критический': 'critical',
-        'Высокий': 'high'
-    };
-    return priorityMap[priority] || '';
+    requirementOffset = 0;
+    loadRequirements();
 }
 
 // Просмотр деталей требования
-async function viewRequirementDetail(requirementId) {
-    try {
-        const response = await fetch(projectApi(`/requirements/${requirementId}`));
-        const requirement = await response.json();
-        
-        const modal = document.getElementById('detailModal');
-        const title = document.getElementById('detailTitle');
-        const content = document.getElementById('detailContent');
-        
-        title.textContent = `Требование #${requirement.id}: ${requirement.title}`;
-        
-        // Формирование связей
-        let linksHtml = '';
-        if (requirement.outgoing_links && requirement.outgoing_links.length > 0) {
-            linksHtml += '<div class="detail-section"><h3>Исходящие связи</h3>';
-            requirement.outgoing_links.forEach(link => {
-                const targetReq = allRequirements.find(r => r.id === link.target_requirement_id);
-                const linkClass = getLinkTypeClass(link.link_type);
-                linksHtml += `<div class="link-item clickable" onclick="viewRequirementDetail(${link.target_requirement_id}); document.getElementById('detailModal').style.display='block';">
-                    <span class="link-type ${linkClass}">${escapeHtml(link.link_type)}</span>
-                    → <strong>#${link.target_requirement_id}</strong>: ${escapeHtml(targetReq ? targetReq.title : 'Неизвестно')}
-                </div>`;
-            });
-            linksHtml += '</div>';
-        }
-        
-        if (requirement.incoming_links && requirement.incoming_links.length > 0) {
-            linksHtml += '<div class="detail-section"><h3>Входящие связи</h3>';
-            requirement.incoming_links.forEach(link => {
-                const sourceReq = allRequirements.find(r => r.id === link.source_requirement_id);
-                const linkClass = getLinkTypeClass(link.link_type);
-                linksHtml += `<div class="link-item clickable" onclick="viewRequirementDetail(${link.source_requirement_id}); document.getElementById('detailModal').style.display='block';">
-                    <span class="link-type ${linkClass}">${escapeHtml(link.link_type)}</span>
-                    ← <strong>#${link.source_requirement_id}</strong>: ${escapeHtml(sourceReq ? sourceReq.title : 'Неизвестно')}
-                </div>`;
-            });
-            linksHtml += '</div>';
-        }
-        
-        content.innerHTML = `
-            <div class="detail-section">
-                <h3>Основная информация</h3>
-                <div class="detail-field">
-                    <label>Название:</label>
-                    <div>${escapeHtml(requirement.title)}</div>
-                </div>
-                <div class="detail-field">
-                    <label>Описание:</label>
-                    <div>${escapeHtml(requirement.description || 'Не указано')}</div>
-                </div>
-                <div class="detail-field">
-                    <label>Тип требования:</label>
-                    <div>${escapeHtml(requirement.requirement_type)}</div>
-                </div>
-                <div class="detail-field">
-                    <label>Статус:</label>
-                    <div>${escapeHtml(requirement.status)}</div>
-                </div>
-                <div class="detail-field">
-                    <label>Приоритет:</label>
-                    <div>${escapeHtml(requirement.priority)}</div>
-                </div>
-                <div class="detail-field">
-                    <label>Источник:</label>
-                    <div>${escapeHtml(requirement.source || 'Не указано')}</div>
-                </div>
-                <div class="detail-field">
-                    <label>Автор:</label>
-                    <div>${escapeHtml(requirement.author || 'Не указано')}</div>
-                </div>
-                <div class="detail-field">
-                    <label>Дата создания:</label>
-                    <div>${formatDate(requirement.created_at)}</div>
-                </div>
-                <div class="detail-field">
-                    <label>Дата изменения:</label>
-                    <div>${formatDate(requirement.updated_at)}</div>
-                </div>
-            </div>
-            ${linksHtml}
-            <div class="form-actions">
-                <button class="btn btn-primary" onclick="editRequirement(${requirement.id}); document.getElementById('detailModal').style.display='none';">Изменить</button>
-                <button class="btn btn-secondary" onclick="viewHistory(${requirement.id}); document.getElementById('detailModal').style.display='none';">История</button>
-            </div>
-        `;
-        
-        modal.style.display = 'block';
-    } catch (error) {
-        console.error('Ошибка загрузки требования:', error);
-        alert('Ошибка загрузки требования');
-    }
+async function viewRequirementDetail(requirementId, options = {}) {
+    return RequirementWorkspace.open(requirementId, options);
 }
+function showRequirementDescription(requirementId) { return viewRequirementDetail(requirementId); }
+function showDescriptionModal(requirement) { return viewRequirementDetail(requirement.id); }
 
-// Показ описания требования
-function showRequirementDescription(requirementId) {
-    const requirement = allRequirements.find(r => r.id === requirementId);
-    if (!requirement) {
-        // Если требование не найдено в кэше, загружаем его
-        fetch(projectApi(`/requirements/${requirementId}`))
-            .then(response => response.json())
-            .then(req => {
-                showDescriptionModal(req);
-            })
-            .catch(error => {
-                console.error('Ошибка загрузки требования:', error);
-                alert('Ошибка загрузки требования');
-            });
-    } else {
-        showDescriptionModal(requirement);
-    }
-}
-
-// Показ модального окна с описанием
-function showDescriptionModal(requirement) {
-    const modal = document.getElementById('detailModal');
-    const title = document.getElementById('detailTitle');
-    const content = document.getElementById('detailContent');
-    
-    title.textContent = `Требование #${requirement.id}: ${requirement.title}`;
-    
-    content.innerHTML = `
-        <div class="detail-section">
-            <h3>Описание</h3>
-            <div class="detail-field">
-                <div style="padding: 15px; background: #f8f9fa; border-radius: 5px; white-space: pre-wrap;">${escapeHtml(requirement.description || 'Описание не указано')}</div>
-            </div>
-        </div>
-        <div class="form-actions">
-            <button class="btn btn-primary" onclick="viewRequirementDetail(${requirement.id}); document.getElementById('detailModal').style.display='block';">Показать полную информацию</button>
-            <button class="btn btn-secondary" onclick="document.getElementById('detailModal').style.display='none';">Закрыть</button>
-        </div>
-    `;
-    
-    modal.style.display = 'block';
-}
-
-// Отображение таблицы пересечений
-async function displayMatrix() {
-    try {
-        const response = await fetch(projectApi('/matrix'));
-        const data = await response.json();
-        
-        const container = document.getElementById('matrixTable');
-        const requirements = data.requirements;
-        const matrix = data.matrix;
-        
-        // Обновляем allRequirements для доступа к описаниям
-        allRequirements = requirements;
-        
-        if (requirements.length === 0) {
-            container.innerHTML = '<p style="text-align: center; color: #7f8c8d; padding: 40px;">Нет требований для отображения матрицы.</p>';
-            return;
-        }
-        
-        const reqDict = {};
-        requirements.forEach(req => {
-            reqDict[req.id] = req;
-        });
-        
-        const reqIds = requirements.map(r => r.id).sort((a, b) => a - b);
-        
-        let html = '<table class="matrix-table"><thead><tr><th></th>';
-        
-        // Заголовки столбцов
-        reqIds.forEach(reqId => {
-            html += `<th class="matrix-header-clickable" title="${escapeHtml(reqDict[reqId].title)} - Кликните для просмотра описания" onclick="showRequirementDescription(${reqId})" style="cursor: pointer;">#${reqId}</th>`;
-        });
-        html += '</tr></thead><tbody>';
-        
-        // Строки матрицы
-        reqIds.forEach(sourceId => {
-            html += `<tr><th class="matrix-header-clickable" title="${escapeHtml(reqDict[sourceId].title)} - Кликните для просмотра описания" onclick="showRequirementDescription(${sourceId})" style="cursor: pointer;">#${sourceId}</th>`;
-            reqIds.forEach(targetId => {
-                let cellClass = 'matrix-cell';
-                let cellContent = '';
-                
-                if (sourceId === targetId) {
-                    cellClass += ' diagonal';
-                } else if (matrix[sourceId] && matrix[sourceId][targetId]) {
-                    const linkType = matrix[sourceId][targetId];
-                    cellClass += ' clickable ' + getLinkTypeClass(linkType);
-                    cellContent = linkType;
-                }
-                
-                const onclickAttr = (sourceId !== targetId && matrix[sourceId] && matrix[sourceId][targetId]) 
-                    ? `onclick="viewRequirementDetail(${targetId}); document.getElementById('detailModal').style.display='block';" title="Кликните для просмотра требования #${targetId}"`
-                    : '';
-                
-                html += `<td class="${cellClass}" ${onclickAttr}>${cellContent}</td>`;
-            });
-            html += '</tr>';
-        });
-        
-        html += '</tbody></table>';
-        container.innerHTML = html;
-    } catch (error) {
-        console.error('Ошибка загрузки матрицы:', error);
-        document.getElementById('matrixTable').innerHTML = '<p style="text-align: center; color: #e74c3c; padding: 40px;">Ошибка загрузки матрицы</p>';
-    }
-}
-
-// Отображение Mind Map
 function displayMindMap() {
-    const container = document.getElementById('mindMapNetwork');
-    
-    if (allRequirements.length === 0) {
-        container.innerHTML = '<p style="text-align: center; color: #7f8c8d; padding: 40px;">Нет требований для отображения Mind Map.</p>';
-        return;
-    }
-    
-    // Создание узлов и связей для vis.js
-    const nodes = [];
-    const edges = [];
-    
-    allRequirements.forEach(req => {
-        nodes.push({
-            id: req.id,
-            label: `#${req.id}\n${req.title.substring(0, 30)}${req.title.length > 30 ? '...' : ''}`,
-            title: `${req.title}\nТип: ${req.requirement_type}\nСтатус: ${req.status}`,
-            color: getNodeColor(req.requirement_type),
-            shape: 'box'
-        });
-        
-        // Добавление связей
-        if (req.outgoing_links) {
-            req.outgoing_links.forEach(link => {
-                edges.push({
-                    from: req.id,
-                    to: link.target_requirement_id,
-                    label: link.link_type,
-                    color: getEdgeColor(link.link_type),
-                    arrows: 'to'
-                });
-            });
-        }
-    });
-    
-    const data = { nodes: nodes, edges: edges };
-    const options = {
-        nodes: {
-            font: { size: 14 },
-            borderWidth: 2,
-            shadow: true
-        },
-        edges: {
-            font: { size: 12, align: 'middle' },
-            arrows: { to: { enabled: true } },
-            smooth: { type: 'continuous' }
-        },
-        physics: {
-            enabled: true,
-            stabilization: { iterations: 200 }
-        },
-        interaction: {
-            hover: true,
-            tooltipDelay: 100
-        }
-    };
-    
-    // Уничтожение предыдущей сети, если она существует
-    if (mindMapNetwork) {
-        mindMapNetwork.destroy();
-    }
-    
-    mindMapNetwork = new vis.Network(container, data, options);
-    
-    // Обработка клика на узел
-    mindMapNetwork.on('click', function(params) {
-        if (params.nodes.length > 0) {
-            const nodeId = params.nodes[0];
-            viewRequirementDetail(nodeId);
-        }
-    });
-}
-
-// Получение цвета узла по типу требования
-function getNodeColor(requirementType) {
-    const colorMap = {
-        'Бизнес-требование': '#3498db',
-        'Функциональное требование': '#27ae60',
-        'Нефункциональное требование': '#e67e22',
-        'Пользовательское требование': '#9b59b6',
-        'Требование к интерфейсу': '#e74c3c'
-    };
-    return colorMap[requirementType] || '#95a5a6';
-}
-
-// Получение цвета связи
-function getEdgeColor(linkType) {
-    const colorMap = {
-        'Реализует': '#27ae60',
-        'Зависит от': '#f39c12',
-        'Противоречит': '#e74c3c'
-    };
-    return colorMap[linkType] || '#95a5a6';
+    return TraceabilityGraph.show(Number(new URLSearchParams(window.location.search).get('requirement')) || selectedRequirementId);
 }
 
 // Открытие модального окна для создания/редактирования требования
-function openRequirementModal(requirementId = null) {
-    const modal = document.getElementById('requirementModal');
-    const form = document.getElementById('requirementForm');
-    const title = document.getElementById('modalTitle');
-    
-    if (requirementId) {
-        title.textContent = 'Изменить требование';
-        loadRequirementForEdit(requirementId);
-    } else {
-        title.textContent = 'Добавить требование';
-        form.reset();
-        document.getElementById('requirementId').value = '';
-    }
-    
-    modal.style.display = 'block';
-}
+function openRequirementModal(requirementId = null) { return requirementId ? RequirementWorkspace.open(requirementId, {edit:true}) : RequirementWorkspace.create(); }
 
-// Загрузка требования для редактирования
-async function loadRequirementForEdit(requirementId) {
-    try {
-        const response = await fetch(projectApi(`/requirements/${requirementId}`));
-        const requirement = await response.json();
-        
-        document.getElementById('requirementId').value = requirement.id;
-        document.getElementById('title').value = requirement.title;
-        document.getElementById('description').value = requirement.description || '';
-        document.getElementById('requirementType').value = requirement.requirement_type;
-        document.getElementById('status').value = requirement.status;
-        document.getElementById('priority').value = requirement.priority;
-        document.getElementById('source').value = requirement.source || '';
-        document.getElementById('author').value = requirement.author || '';
-    } catch (error) {
-        console.error('Ошибка загрузки требования:', error);
-        alert('Ошибка загрузки требования');
-    }
-}
-
-// Сохранение требования
-async function saveRequirement() {
-    const requirementId = document.getElementById('requirementId').value;
-    const data = {
-        title: document.getElementById('title').value,
-        description: document.getElementById('description').value,
-        requirement_type: document.getElementById('requirementType').value,
-        status: document.getElementById('status').value,
-        priority: document.getElementById('priority').value,
-        source: document.getElementById('source').value,
-        author: document.getElementById('author').value
-    };
-    
-    try {
-        const url = requirementId 
-            ? projectApi(`/requirements/${requirementId}`)
-            : projectApi('/requirements');
-        
-        const method = requirementId ? 'PUT' : 'POST';
-        
-        const response = await fetch(url, {
-            method: method,
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(data)
-        });
-        
-        if (response.ok) {
-            document.getElementById('requirementModal').style.display = 'none';
-            loadRequirements();
-        } else {
-            const error = await response.json();
-            alert('Ошибка сохранения: ' + (error.error || 'Неизвестная ошибка'));
-        }
-    } catch (error) {
-        console.error('Ошибка сохранения требования:', error);
-        alert('Ошибка сохранения требования');
-    }
-}
 
 // Редактирование требования
 function editRequirement(requirementId) {
@@ -705,7 +341,7 @@ async function deleteRequirement(requirementId) {
     }
     
     try {
-        const response = await fetch(projectApi(`/requirements/${requirementId}`), {
+        const response = await window.TraceReqAuth.fetch(projectApi(`/requirements/${requirementId}`), {
             method: 'DELETE'
         });
         
@@ -720,156 +356,13 @@ async function deleteRequirement(requirementId) {
     }
 }
 
-// Открытие модального окна для создания связи
-async function openLinkModal(sourceRequirementId) {
-    const modal = document.getElementById('linkModal');
-    const targetSelect = document.getElementById('targetRequirementId');
-    
-    document.getElementById('sourceRequirementId').value = sourceRequirementId;
-    
-    // Загрузка списка требований для выбора цели
-    try {
-        const response = await fetch(projectApi('/requirements'));
-        const requirements = await response.json();
-        
-        targetSelect.innerHTML = '<option value="">Выберите требование</option>';
-        requirements.forEach(req => {
-            if (req.id !== sourceRequirementId) {
-                const option = document.createElement('option');
-                option.value = req.id;
-                option.textContent = `#${req.id} - ${req.title}`;
-                targetSelect.appendChild(option);
-            }
-        });
-        
-        modal.style.display = 'block';
-    } catch (error) {
-        console.error('Ошибка загрузки требований:', error);
-        alert('Ошибка загрузки требований');
-    }
-}
-
-// Сохранение связи
-async function saveLink() {
-    const data = {
-        source_id: parseInt(document.getElementById('sourceRequirementId').value),
-        target_id: parseInt(document.getElementById('targetRequirementId').value),
-        link_type: document.getElementById('linkType').value
-    };
-    
-    try {
-        const response = await fetch(projectApi('/links'), {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(data)
-        });
-        
-        if (response.ok) {
-            document.getElementById('linkModal').style.display = 'none';
-            loadRequirements();
-        } else {
-            const error = await response.json();
-            alert('Ошибка создания связи: ' + (error.error || 'Неизвестная ошибка'));
-        }
-    } catch (error) {
-        console.error('Ошибка создания связи:', error);
-        alert('Ошибка создания связи');
-    }
-}
-
 // Просмотр истории изменений
-async function viewHistory(requirementId) {
-    try {
-        const response = await fetch(projectApi(`/requirements/${requirementId}/history`));
-        const history = await response.json();
-        
-        const modal = document.getElementById('historyModal');
-        const content = document.getElementById('historyContent');
-        
-        if (history.length === 0) {
-            content.innerHTML = '<p style="text-align: center; color: #7f8c8d; padding: 20px;">История изменений пуста</p>';
-            modal.style.display = 'block';
-            return;
-        }
-        
-        let html = '<table class="history-table"><thead><tr><th>Дата</th><th>Тип изменения</th><th>Изменено</th><th>Изменения</th></tr></thead><tbody>';
-        
-        history.forEach(item => {
-            const changeClass = item.change_type.toLowerCase();
-            let changesHtml = '';
-            
-            if (item.change_type === 'CREATE') {
-                changesHtml = 'Создано новое требование';
-            } else if (item.change_type === 'DELETE') {
-                changesHtml = 'Требование удалено';
-            } else if (item.change_type === 'UPDATE' && item.old_values && item.new_values) {
-                const changes = [];
-                Object.keys(item.new_values).forEach(key => {
-                    if (key !== 'id' && item.old_values[key] !== item.new_values[key]) {
-                        changes.push(`${key}: "${item.old_values[key]}" → "${item.new_values[key]}"`);
-                    }
-                });
-                changesHtml = changes.length > 0 ? changes.join('<br>') : 'Нет изменений';
-            }
-            
-            html += `<tr>
-                <td>${formatDate(item.changed_at)}</td>
-                <td><span class="history-change ${changeClass}">${item.change_type}</span></td>
-                <td>${escapeHtml(item.changed_by || 'Не указано')}</td>
-                <td><div class="history-values">${changesHtml}</div></td>
-            </tr>`;
-        });
-        
-        html += '</tbody></table>';
-        content.innerHTML = html;
-        modal.style.display = 'block';
-    } catch (error) {
-        console.error('Ошибка загрузки истории:', error);
-        alert('Ошибка загрузки истории');
-    }
-}
+async function viewHistory(requirementId) { return RequirementWorkspace.open(requirementId, {tab:'history'}); }
 
 // Экспорт в Excel
-function exportToExcel() {
-    window.location.href = projectApi('/export');
-}
-
-// Импорт требований из DOCX
-async function importRequirementsFromDocx(file) {
-    if (!file.name.toLowerCase().endsWith('.docx')) {
-        alert('Поддерживается только формат .docx');
-        return;
-    }
-
-    const formData = new FormData();
-    formData.append('file', file);
-
-    try {
-        const response = await fetch(projectApi('/requirements/import/docx'), {
-            method: 'POST',
-            body: formData
-        });
-
-        const payload = await response.json();
-
-        if (!response.ok) {
-            alert('Ошибка импорта: ' + (payload.error || 'Неизвестная ошибка'));
-            return;
-        }
-
-        loadRequirements();
-        alert(`Импорт завершен. Добавлено требований: ${payload.created_count || 0}`);
-    } catch (error) {
-        console.error('Ошибка импорта DOCX:', error);
-        alert('Ошибка импорта DOCX');
-    }
-}
-
 // Экспорт матрицы в Excel
 function exportMatrixToExcel() {
-    window.location.href = projectApi('/export/matrix');
+    return TraceabilityMatrix.exportXlsx();
 }
 
 // Вспомогательные функции

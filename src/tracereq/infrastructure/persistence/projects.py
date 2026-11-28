@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+import builtins
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -6,7 +9,7 @@ from sqlalchemy.orm import Session
 from tracereq.domain.entities import Project
 from tracereq.domain.errors import NotFound
 from tracereq.infrastructure.persistence.mapping import project_entity
-from tracereq.infrastructure.persistence.models import ProjectRow
+from tracereq.infrastructure.persistence.models import MembershipRow, ProjectRow
 
 
 class SqlAlchemyProjectRepository:
@@ -19,6 +22,15 @@ class SqlAlchemyProjectRepository:
 
     def list(self) -> list[Project]:
         rows = self._session.scalars(select(ProjectRow).order_by(ProjectRow.id))
+        return [project_entity(row) for row in rows]
+
+    def list_for_member(self, user_id: int) -> builtins.list[Project]:
+        rows = self._session.scalars(
+            select(ProjectRow)
+            .join(MembershipRow, MembershipRow.project_id == ProjectRow.id)
+            .where(MembershipRow.user_id == user_id)
+            .order_by(ProjectRow.id)
+        )
         return [project_entity(row) for row in rows]
 
     def add(self, name: str, description: str) -> Project:

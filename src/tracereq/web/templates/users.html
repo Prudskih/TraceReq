@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% block title %}Настройки системы — TraceReq{% endblock %}
+{% block content %}
+<header class="trq-page-header"><h1>Настройки системы</h1></header>
+<h2>Право создания проектов</h2>
+<p>Отдельное право для пользователей системы. Системному администратору создание проектов доступно по его роли.</p>
+<p>Пользователи появляются после первого входа в TraceReq. Учётными записями управляют в Keycloak.</p>
+<div class="trq-toolbar"><label for="accessSearch">Поиск</label><input id="accessSearch" type="search" class="trq-search" placeholder="Имя или логин" disabled></div>
+<p id="accessError" role="alert"></p>
+<div id="usersList" aria-live="polite">Загрузка пользователей…</div>
+<div id="accessPaging" class="trq-toolbar"></div>
+<button id="accessRetry" class="btn btn-secondary" hidden>Повторить загрузку</button>
+<dialog id="accessDialog" class="trq-access-dialog" aria-labelledby="accessDialogTitle"></dialog>
+{% endblock %}
+{% block scripts %}<script src="{{ static_url(request, 'js/access.js') }}"></script>{% endblock %}

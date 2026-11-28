@@ -18,7 +18,7 @@ def test_pages_static_and_openapi(client, project):
         assert client.get(f'/static/{asset}').status_code == 200
     assert client.get('/docs').status_code == 200
     schema = client.get('/openapi.json').json()
-    assert '/api/projects/{project_id}/requirements/import/docx' in schema['paths']
+    assert '/api/projects/{project_id}/requirements/import/docx' not in schema['paths']
     assert schema['paths']['/api/projects']['post']['responses']['201']
 
 
@@ -60,22 +60,27 @@ def test_project_validation(client, payload):
     assert client.get('/api/projects').json() == []
 
 
-def test_requirement_update_history_and_delete(client, project, requirement_factory, app):
-    requirement = requirement_factory(author='Автор')
+def test_requirement_update_history_and_delete(client, project, requirement_factory, app, login_as):
+    author = login_as('Автор')
+    requirement = requirement_factory()
     base = f'/api/projects/{project["id"]}/requirements'
     url = f'{base}/{requirement["id"]}'
     assert requirement['status'] == 'Черновик'
     assert requirement['priority'] == 'Средний'
     assert client.get(url).json()['outgoing_links'] == []
-    response = client.put(url, json={'title': 'Новое название', 'changed_by': 'Редактор'})
+    editor = login_as('Редактор')
+    head = client.get(f'{url}/proposals').json()[0]['head_revision_id']
+    response = client.put(url, json={'title': 'Новое название', 'expected_revision_id': head})
     assert response.status_code == 200
     assert response.json()['author'] == 'Автор'
+    assert response.json()['author_user_id'] == author.user.id
     history = client.get(f'{url}/history').json()
     assert [entry['change_type'] for entry in history] == ['UPDATE', 'CREATE']
     assert history[0]['changed_by'] == 'Редактор'
+    assert history[0]['changed_by_user_id'] == editor.user.id
     assert history[0]['old_values']['title'] == 'Требование'
     assert history[0]['new_values']['title'] == 'Новое название'
-    assert client.request('DELETE', url, json={'deleted_by': 'Редактор'}).status_code == 200
+    assert client.delete(url).status_code == 200
     assert client.get(url).status_code == 404
     assert client.get(f'{url}/history').status_code == 404
     with app.state.session_factory() as session:

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}TraceReq{% endblock %}</title>
+  {% include 'session.html' %}
+  <link rel="stylesheet" href="{{ static_url(request, 'css/style.css') }}">
+  <link rel="stylesheet" href="{{ static_url(request, 'css/workspace.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body class="trq-app" data-current-user="{{ principal.user.id }}">
+  <a class="trq-skip" href="#workspaceContent">К содержимому</a>
+  <div class="trq-topbar">
+    <a class="trq-brand" href="/">TraceReq</a>
+    {% if project is defined %}<span class="trq-project-name" data-project-name>{{ project.name }}</span>{% endif %}
+    <div class="trq-account">
+      {% if principal.session.is_system_admin %}
+      <a class="trq-admin-settings" href="/administration/settings" {% if request.url.path.startswith('/administration/') %}aria-current="page"{% endif %}>Настройки</a>
+      {% endif %}
+      <span title="{{ principal.user.username }}">{{ principal.user.display_name or principal.user.username }}</span>
+      <button type="button" class="trq-logout" data-logout>Выйти</button>
+    </div>
+  </div>
+  <div class="trq-shell">
+    <aside class="trq-sidebar" aria-label="Навигация">
+      {% if project is defined %}
+      <div class="trq-sidebar-title" data-project-name>{{ project.name }}</div>
+      <a class="trq-nav-back" href="/">← Проекты</a>
+      <nav class="trq-nav" aria-label="Разделы проекта">
+        <a href="/project/{{ project.id }}" {% if (request.url.path == '/project/' ~ project.id and current_view|default('grid') == 'grid') or full_requirement|default(false) %}aria-current="page"{% endif %}>Требования</a>
+        {% if request.url.path == '/project/' ~ project.id %}<div id="requirementTypeNav" class="trq-type-navigation" aria-label="Типы требований" {% if current_view|default('grid') != 'grid' %}hidden{% endif %}></div>{% endif %}
+        <a href="/project/{{ project.id }}?view=matrix" {% if current_view|default('') == 'matrix' %}aria-current="page"{% endif %}>Матрица трассировки</a>
+        <a href="/project/{{ project.id }}?view=mindmap" {% if current_view|default('') == 'mindmap' %}aria-current="page"{% endif %}>Граф связей</a>
+        {% if 'manage_members' in permissions %}<a href="/project/{{ project.id }}/members" {% if request.url.path.endswith('/members') %}aria-current="page"{% endif %}>Участники</a>{% endif %}
+        {% if 'manage_catalogs' in permissions %}<a href="/project/{{ project.id }}/catalogs" {% if request.url.path.endswith('/catalogs') %}aria-current="page"{% endif %}>Справочники</a>{% endif %}
+        {% if 'edit_project' in permissions %}<a href="/project/{{ project.id }}/settings" {% if request.url.path.endswith('/settings') %}aria-current="page"{% endif %}>Настройки проекта</a>{% endif %}
+      </nav>
+      <div class="trq-project-roles" aria-label="Роли в проекте">
+        <span>Роли в проекте</span>
+        {% for label in project_role_labels %}<strong>{{ label }}</strong>{% endfor %}
+      </div>
+      {% else %}
+      <div class="trq-sidebar-title">Рабочее пространство</div>
+      <nav class="trq-nav" aria-label="Основная навигация"><a href="/" {% if request.url.path == '/' %}aria-current="page"{% endif %}>Проекты</a></nav>
+      {% endif %}
+    </aside>
+    <main class="trq-content" id="workspaceContent" tabindex="-1">
+      <p role="alert" class="trq-session-error" data-session-error hidden></p>
+      {% if project is defined %}<div class="trq-breadcrumb"><a href="/">Проекты</a> / <span data-project-name>{{ project.name }}</span></div>{% endif %}
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+  <script src="{{ static_url(request, 'js/auth.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -57,8 +57,9 @@ def test_cli_server_serves_http(tmp_path):
                 assert response.status_code == 200
                 assert client.get('/static/js/main.js').status_code == 200
                 created = client.post('/api/projects', json={'name': 'Live server'})
-                assert created.status_code == 201
-                assert client.get('/api/projects').json()[0]['id'] == created.json()['id']
+                assert created.status_code == 401
+                assert client.get('/api/projects').status_code == 401
+                assert client.get('/auth/me').status_code == 401
         finally:
             process.terminate()
             try:

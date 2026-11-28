@@ -1,16 +1,23 @@
 """Подготовка данных трассировки и передача их файловому адаптеру."""
 
-from tracereq.application.ports import ReportExporter, UnitOfWork
-from tracereq.domain.entities import TraceabilityReport
+from tracereq.application.authorization import AuthorizationService
+from tracereq.application.ports import ExportArtifact, ReportExporter, UnitOfWork
+from tracereq.domain.access import Permission
+from tracereq.domain.entities import Link, TraceabilityReport
 from tracereq.domain.errors import NotFound
+from tracereq.domain.matrix import GraphNode, MatrixArea
 
 
 class ReportService:
-    def __init__(self, uow: UnitOfWork, exporter: ReportExporter) -> None:
+    def __init__(
+        self, uow: UnitOfWork, exporter: ReportExporter, access: AuthorizationService
+    ) -> None:
         self._uow = uow
         self._exporter = exporter
+        self._access = access
 
     def report(self, project_id: int) -> TraceabilityReport:
+        self._access.require(project_id, Permission.VIEW_PROJECT)
         if self._uow.projects.get(project_id) is None:
             raise NotFound('Project not found')
         return TraceabilityReport(
@@ -18,8 +25,54 @@ class ReportService:
             self._uow.links.list_for_project(project_id),
         )
 
-    def export_requirements(self, project_id: int) -> bytes:
-        return self._exporter.export_requirements(self.report(project_id))
+    def export_matrix(self, project_id: int) -> ExportArtifact:
+        self._access.require(project_id, Permission.EXPORT_MATRIX)
+        # These are read-only request scenarios. Release the authorization
+        # connection before opening the consistent read snapshot (also for a
+        # one-connection pool); no DB connection is held during file delivery.
+        self._uow.rollback()
+        with self._uow.matrix_snapshot(project_id) as matrix:
+            return self._exporter.export_matrix(matrix)
 
-    def export_matrix(self, project_id: int) -> bytes:
-        return self._exporter.export_matrix(self.report(project_id))
+    def graph_search(self, project_id: int, search: str) -> list[GraphNode]:
+        self._access.require(project_id, Permission.VIEW_PROJECT)
+        return self._uow.requirements.graph_nodes(project_id, limit=25, search=search.strip())
+
+    def graph(
+        self, project_id: int, requirement_id: int | None, full: bool
+    ) -> tuple[list[GraphNode], list[Link]]:
+        self._access.require(project_id, Permission.VIEW_PROJECT)
+        if full:
+            return self._uow.requirements.graph_nodes(project_id), self._uow.links.list_for_project(
+                project_id
+            )
+        first = self._uow.requirements.graph_nodes(
+            project_id, [requirement_id] if requirement_id is not None else None, limit=1
+        )
+        if not first:
+            if requirement_id is not None:
+                raise NotFound('Requirement not found')
+            return [], []
+        links = self._uow.links.list_for_requirements([first[0].id])
+        ids = (
+            {first[0].id}
+            | {link.source_requirement_id for link in links}
+            | {link.target_requirement_id for link in links}
+        )
+        return self._uow.requirements.graph_nodes(project_id, sorted(ids)), links
+
+    def area(
+        self,
+        project_id: int,
+        row_offset: int,
+        column_offset: int,
+        size: int,
+        row_type_id: int | None = None,
+        column_type_id: int | None = None,
+        group_by_type: bool = False,
+    ) -> MatrixArea:
+        self._access.require(project_id, Permission.VIEW_PROJECT)
+        self._uow.rollback()
+        return self._uow.matrix_area(
+            project_id, row_offset, column_offset, size, row_type_id, column_type_id, group_by_type
+        )
