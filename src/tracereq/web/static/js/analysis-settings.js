@@ -3,6 +3,7 @@
     const form = document.getElementById('analysisSettingsForm');
     if (!form) return;
     const status = document.getElementById('analysisSettingsStatus');
+    const projectStatus = document.getElementById('analysisProjectStatus');
     const enabled = document.getElementById('analysisEnabled');
     const model = document.getElementById('analysisModel');
     const button = document.getElementById('analysisSettingsSave');
@@ -20,7 +21,7 @@
             if (!response.ok || !data.available) {
                 throw new Error(data.error || 'Не удалось проверить подключение к OpenCode.');
             }
-            connectionStatus.textContent = 'Сервер OpenCode доступен. Вход в ChatGPT и доступную модель можно проверить в OpenCode.';
+            connectionStatus.textContent = `Сервер OpenCode доступен. Модель ${data.model} есть в списке сервера.`;
         } catch (error) {
             connectionStatus.textContent = error.message;
         } finally {
@@ -34,12 +35,25 @@
         if (!response.ok) throw new Error(data.error || 'Не удалось сохранить настройки ИИ.');
         return data;
     }
-    request().then(data => { enabled.checked = data.enabled; model.value = data.model; button.disabled = false; status.textContent = ''; }).catch(error => { status.textContent = error.message; });
+    function showProjectStatus(data) {
+        projectStatus.textContent = data.enabled ? 'Ручной анализ в проекте включён.' : 'Ручной анализ в проекте отключён.';
+    }
+
+    request().then(data => {
+        enabled.checked = data.enabled;
+        model.value = data.model;
+        button.disabled = false;
+        showProjectStatus(data);
+    }).catch(error => {
+        projectStatus.textContent = 'Не удалось загрузить состояние анализа проекта.';
+        status.textContent = error.message;
+    });
     form.addEventListener('submit', async event => {
         event.preventDefault(); if (saving) return;
         saving = true; button.disabled = true;
         try {
-            await request({method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({enabled:enabled.checked, model:model.value.trim()})});
+            const data = await request({method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({enabled:enabled.checked, model:model.value.trim()})});
+            showProjectStatus(data);
             status.textContent = 'Настройки ИИ сохранены.';
         } catch (error) { status.textContent = error.message; }
         finally { saving = false; button.disabled = false; }

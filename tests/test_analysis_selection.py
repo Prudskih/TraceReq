@@ -63,6 +63,28 @@ def test_utf8_source_budget_keeps_whole_sources_and_never_truncates_quotes():
     assert context == () and not scope.is_complete
 
 
+def test_ranked_selection_skips_a_candidate_that_does_not_fit_and_fills_the_limit():
+    first, second, third = [
+        source(i, description='x' * size) for i, size in ((2, 300), (3, 200), (4, 100))
+    ]
+    budget = sum(
+        len(json.dumps(asdict(item), ensure_ascii=False).encode('utf-8'))
+        for item in (TARGET, first, third)
+    )
+    selector = AnalysisContextSelector(AnalysisContextPolicy(2, budget))
+    candidates = [third, second, first]
+    links = frozenset(item.requirement_id for item in candidates)
+    context, scope = selector.select(TARGET, candidates, links)
+    assert context == (first, third)
+    assert (scope.eligible_count, scope.matching_count, scope.selected_count) == (3, 3, 2)
+
+    def fits(context, scope):
+        assert len(context) == scope.selected_count
+        return second not in context
+
+    assert selector.select(TARGET, candidates, links, fits=fits)[0] == (first, third)
+
+
 def test_huge_target_is_rejected_without_reading_candidates():
     def candidates():
         pytest.fail('Oversized target must fail before scanning the project')

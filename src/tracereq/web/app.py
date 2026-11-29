@@ -11,9 +11,11 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 
-from tracereq.application.analysis_pipeline import ReviewedRequirementAnalyzer
+from tracereq.application.analysis_pipeline import (
+    ReviewedChangeAnalyzer,
+    ReviewedRequirementAnalyzer,
+)
 from tracereq.application.analysis_ports import RequirementAnalyzer
-from tracereq.application.change_analysis import ReviewedChangeAnalyzer
 from tracereq.application.change_analysis_ports import ChangeAnalyzer
 from tracereq.application.jira_ports import JiraProvider
 from tracereq.application.ports import ReportExporter
@@ -83,6 +85,8 @@ def create_app(
                 password=config.opencode_password,
                 model=model,
                 timeout_seconds=config.analysis_timeout_seconds,
+                max_input_bytes=config.analysis_request_max_bytes,
+                max_preliminary_bytes=config.analysis_preliminary_max_bytes,
             )
         except ValueError:
             raise AnalysisUnavailable(
@@ -90,22 +94,18 @@ def create_app(
             ) from None
 
     def default_analysis_factory(model: str) -> RequirementAnalyzer:
-        gateway = gateway_config(model)
-        return ReviewedRequirementAnalyzer(
-            OpenCodeRequirementAnalyzer(gateway), OpenCodeRequirementAnalyzer(gateway)
-        )
+        gateway = OpenCodeRequirementAnalyzer(gateway_config(model))
+        return ReviewedRequirementAnalyzer(gateway, gateway)
 
     def default_change_analysis_factory(model: str) -> ChangeAnalyzer:
-        gateway = gateway_config(model)
-        return ReviewedChangeAnalyzer(
-            OpenCodeChangeAnalyzer(gateway), OpenCodeChangeAnalyzer(gateway)
-        )
+        gateway = OpenCodeChangeAnalyzer(gateway_config(model))
+        return ReviewedChangeAnalyzer(gateway, gateway)
 
     app.state.analysis_factory = analysis_factory or default_analysis_factory
     app.state.change_analysis_factory = change_analysis_factory or default_change_analysis_factory
 
-    def check_analysis_connection() -> None:
-        OpenCodeTextGenerator(gateway_config()).check_connection()
+    def check_analysis_connection(model: str) -> None:
+        OpenCodeTextGenerator(gateway_config(model)).check_connection()
 
     app.state.check_analysis_connection = check_analysis_connection
     app.state.jira_provider = (

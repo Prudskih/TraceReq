@@ -47,3 +47,15 @@ test('disconnected Jira is explicit and a failed comparison can be retried',asyn
     e.respond(data);await pending;assert.equal(e.calls.length,2);
     assert.ok(find(e.root,'p','Jira не подключена. Влияние на задачи не оценивалось.'));
 });
+test('identical revisions show both identifiers and the result without impact sections',async()=>{
+    const e=setup(), pending=find(e.root,'button','Сравнить с действующей').onclick();
+    e.respond({...report(), summary:'Изменений нет', changes:[]});await pending;
+    assert.ok(find(e.root,'h4','Сравнение: действующая редакция #100 → выбранная #101'));
+    assert.ok(find(e.root,'p','Изменений нет'));
+    assert.ok(!find(e.root,'h4','Влияние на привязанные задачи Jira'));
+});
+test('limited Jira scope shows the included and total linked task counts',async()=>{
+    const e=setup(), pending=find(e.root,'button','Сравнить с действующей').onclick();
+    const data=report();data.jira.total_count=3;e.respond(data);await pending;
+    assert.ok(find(e.root,'p','В анализ вошло задач Jira: 1 из 3 привязанных.'));
+});

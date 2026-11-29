@@ -37,3 +37,6 @@ class Settings(BaseSettings):
     analysis_timeout_seconds: float = Field(default=90, gt=0, le=300)
     analysis_context_limit: int = Field(default=20, ge=1, le=100)
     analysis_context_max_bytes: int = Field(default=100_000, ge=1000, le=150_000)
+    analysis_request_max_bytes: int = Field(default=200_000, gt=0)
+    analysis_preliminary_max_bytes: int = Field(default=32_000, gt=0)
+    analysis_jira_limit: int = Field(default=20, ge=1, le=100)

@@ -1,7 +1,9 @@
 """Сквозное сравнение на настоящих снимках, с подменёнными Jira и OpenCode."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from types import SimpleNamespace
 
 import httpx
@@ -10,7 +12,7 @@ from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
 
-from tracereq.application.change_analysis import ReviewedChangeAnalyzer
+from tracereq.application.analysis_pipeline import ReviewedChangeAnalyzer
 from tracereq.domain.jira import JiraUnavailable
 from tracereq.infrastructure.jira import FernetSecretCipher
 from tracereq.infrastructure.opencode_changes import OpenCodeChangeAnalyzer
@@ -232,6 +234,81 @@ def test_end_to_end_comparison_and_jira_allowlist_without_writes(flow):
     verify_flow(flow)
 
 
+def test_identical_revisions_skip_gateway_configuration_and_jira(flow):
+    with flow.app.state.session_factory.begin() as session:
+        baseline = session.get(RequirementRevisionRow, flow.before_id)
+        proposed = session.get(RequirementRevisionRow, flow.after_id)
+        proposed.content = dict(baseline.content)
+    flow.app.state.change_analysis_factory = flow.default_factory
+
+    response = flow.client.post(flow.endpoint)
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result['summary'] == 'Изменений нет'
+    assert result['baseline_revision_id'] == flow.before_id
+    assert result['proposed_revision_id'] == flow.after_id
+    assert result['changes'] == []
+    assert not flow.jira_calls and not flow.calls
+
+
+def test_change_and_quality_analysis_share_the_same_busy_guard(flow):
+    entered, release = Event(), Event()
+    issue = flow.app.state.jira_provider.issue
+
+    def blocked_issue(*args):
+        entered.set()
+        assert release.wait(5)
+        return issue(*args)
+
+    flow.app.state.jira_provider.issue = blocked_issue
+    flow.app.state.analysis_factory = lambda model: pytest.fail('Unexpected quality analysis')
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        pending = executor.submit(flow.client.post, flow.endpoint)
+        try:
+            assert entered.wait(5)
+            second = flow.client.post(flow.endpoint.removesuffix('/change-analysis') + '/analysis')
+            assert second.status_code == 409
+            assert second.json() == {'error': 'Анализ уже выполняется'}
+        finally:
+            release.set()
+        assert pending.result(timeout=5).status_code == 200
+    assert flow.client.post(flow.endpoint).status_code == 200
+
+
+def test_jira_count_and_request_bytes_limit_tasks_and_report_total_scope(flow):
+    with flow.app.state.session_factory.begin() as session:
+        for issue_number in (2, 3):
+            session.add(
+                JiraBindingRow(
+                    requirement_id=flow.requirement_id,
+                    issue_id=str(issue_number),
+                    issue_key=f'SCRUM-{issue_number}',
+                )
+            )
+    flow.app.state.settings.analysis_jira_limit = 2
+
+    def issue(token, cloud_id, issue_id):
+        flow.jira_calls.append(issue_id)
+        return SimpleNamespace(
+            id=issue_id,
+            key=f'SCRUM-{issue_id}',
+            project_id='42',
+            status='To Do',
+            summary='Ё' * 100_000 if issue_id == '1' else 'Экспорт CSV',
+        )
+
+    flow.app.state.jira_provider.issue = issue
+    response = flow.client.post(flow.endpoint)
+
+    assert response.status_code == 200, response.text
+    jira = response.json()['jira']
+    assert flow.jira_calls == ['1', '2']
+    assert jira['total_count'] == 3
+    assert [issue['key'] for issue in jira['issues']] == ['SCRUM-2']
+    assert all(call['source']['jira']['issues'] == jira['issues'] for call in flow.calls)
+
+
 def test_migrated_change_analysis_on_both_databases(migrated_settings, login_client):
     upgrade_database(migrated_settings)
     app = create_app(migrated_settings)
@@ -317,7 +394,7 @@ def test_missing_jira_connection_allows_requirement_comparison_with_explicit_sco
         )
     response = flow.client.post(flow.endpoint)
     assert response.status_code == 200, response.text
-    assert response.json()['jira'] == {'connected': False, 'issues': []}
+    assert response.json()['jira'] == {'connected': False, 'issues': [], 'total_count': 0}
     assert flow.calls[0]['source']['jira'] == {'connected': False, 'issues': []}
     assert not flow.jira_calls
 

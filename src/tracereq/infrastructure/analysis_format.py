@@ -95,6 +95,8 @@ context_scope описывает охват: если selected_count меньш�
 согласованным или модифицируемым по частичной выборке.
 Для potential_problem приводи точную непустую цитату из title/description
 (исключение: отсутствие формальных метаданных prioritization/traceability).
+Для atomicity, completeness, unambiguity, verifiability и understandability
+нужна хотя бы одна цитата из выбранной редакции target.
 Для contradiction/duplicate/overlap нужны точные цитаты обеих сторон с их
 requirement_id и revision_id. Не сравнивай требование с самим собой.
 Объясняй вывод и рекомендуй действие. suggested_text — только предложение для

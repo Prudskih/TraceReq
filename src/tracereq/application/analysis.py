@@ -1,16 +1,11 @@
 """Ручной анализ: проверка прав до чтения контекста и результата до возврата."""
 
+from tracereq.application.analysis_deadline import remaining_analysis_time
 from tracereq.application.analysis_ports import AnalysisContextReader, RequirementAnalyzer
 from tracereq.application.authorization import AuthorizationService
 from tracereq.application.ports import UnitOfWork
 from tracereq.domain.access import Permission
-from tracereq.domain.analysis import (
-    AnalysisReport,
-    AnalysisResultRejected,
-    apply_formal_facts,
-    validate_analysis_quotes,
-    validate_analysis_report,
-)
+from tracereq.domain.analysis import AnalysisReport
 from tracereq.domain.errors import InvalidInput
 
 
@@ -39,14 +34,9 @@ class AnalysisService:
             request.target.revision_id,
         ) != (project_id, requirement_id, revision_id):
             raise InvalidInput('Контекст не соответствует выбранной редакции требования')
-        validate_analysis_quotes(project_id, request.sources, ())
+        remaining_analysis_time()
         report = self._analyzer.analyze(request)
-        try:
-            validate_analysis_report(request, report)
-        except InvalidInput:
-            raise AnalysisResultRejected(
-                'Результат ИИ не прошёл проверку источников или структуры. Повторите анализ.'
-            ) from None
+        remaining_analysis_time()
         # Project roles may have been revoked while the external model was running.
         self._access.require(project_id, Permission.ANALYZE_REQUIREMENT)
-        return apply_formal_facts(request, report)
+        return report

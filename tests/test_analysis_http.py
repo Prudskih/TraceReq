@@ -1,8 +1,11 @@
 """Ручной анализ через HTTP с настоящей цепочкой и подменённым HTTP OpenCode."""
 
+import asyncio
 import json
 from dataclasses import asdict
 from datetime import datetime
+from threading import Event
+from time import monotonic, sleep
 
 import httpx
 import pytest
@@ -143,6 +146,57 @@ def test_csrf_is_required_even_for_read_only_external_analysis(client, analysis_
     assert calls == []
 
 
+def test_mandatory_content_exceeding_full_request_budget_never_reaches_model(
+    app, client, analysis_env
+):
+    prefix, endpoint, calls = analysis_env
+    enable(client, prefix)
+    app.state.settings.analysis_request_max_bytes = 1000
+
+    result = client.post(endpoint)
+
+    assert result.status_code == 503
+    assert 'бюджет запроса' in result.json()['error']
+    assert not calls
+
+
+def test_http_deadline_cancels_model_request_and_releases_guard(app, client, analysis_env):
+    prefix, endpoint, calls = analysis_env
+    enable(client, prefix)
+    original_factory = app.state.analysis_factory
+    started, closed = Event(), Event()
+
+    async def slow_model(request):
+        started.set()
+        try:
+            await asyncio.sleep(10)
+        finally:
+            closed.set()
+
+    def factory(model):
+        gateway = OpenCodeRequirementAnalyzer(
+            OpenCodeAnalysisConfig(base_url='http://local.test', model=model),
+            httpx.MockTransport(slow_model),
+        )
+        return ReviewedRequirementAnalyzer(gateway, gateway)
+
+    app.state.analysis_factory = factory
+    app.state.settings.analysis_timeout_seconds = 0.5
+    result = client.post(endpoint)
+    assert started.is_set()
+    assert result.status_code == 504, result.text
+    assert 'истекло' in result.json()['error']
+    assert closed.wait(2)
+
+    app.state.analysis_factory = original_factory
+    app.state.settings.analysis_timeout_seconds = 90
+    retry_deadline = monotonic() + 2
+    while (retry := client.post(endpoint)).status_code == 409 and monotonic() < retry_deadline:
+        sleep(0.01)
+    assert retry.status_code == 200, retry.text
+    assert len(calls) == 2
+
+
 def test_revoked_analysis_role_cannot_receive_final_result(app, client, login_as, analysis_env):
     prefix, endpoint, calls = analysis_env
     enable(client, prefix)
@@ -199,11 +253,16 @@ def test_admin_can_check_open_code_connection(app, client, project, login_as, mo
     assert 'OPENCODE_BASE_URL' in response.json()['error']
 
     def check_connection(generator):
-        pass
+        assert generator._config.model == 'saved-model'
 
     monkeypatch.setattr(app.state.settings, 'opencode_base_url', 'http://opencode.test')
     monkeypatch.setattr('tracereq.web.app.OpenCodeTextGenerator.check_connection', check_connection)
-    assert client.get(endpoint).json() == {'available': True}
+    settings_endpoint = endpoint.removesuffix('/connection')
+    assert (
+        client.put(settings_endpoint, json={'enabled': False, 'model': 'saved-model'}).status_code
+        == 200
+    )
+    assert client.get(endpoint).json() == {'available': True, 'model': 'saved-model'}
 
     login_as('not-admin', is_system_admin=False)
     assert client.get(endpoint).status_code == 403

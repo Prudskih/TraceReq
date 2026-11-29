@@ -41,6 +41,11 @@ class AnalysisUnavailable(ApplicationError):
     """Внешний анализ недоступен; обычная работа с требованиями продолжается."""
 
 
+class AnalysisTimedOut(AnalysisUnavailable):
+    def __init__(self, message: str = 'Время ожидания анализа истекло. Повторите запуск.') -> None:
+        super().__init__(message)
+
+
 @dataclass(frozen=True, slots=True)
 class AnalysisConfiguration:
     project_id: int
@@ -167,6 +172,7 @@ def validate_analysis_report(request: AnalysisInput, report: AnalysisReport) -> 
     criteria = [item.criterion for item in report.assessments]
     if len(criteria) != len(QualityCriterion) or set(criteria) != set(QualityCriterion):
         raise InvalidInput('Нужна ровно одна оценка каждого из девяти критериев')
+    target = (request.target.requirement_id, request.target.revision_id)
     quotes: list[AnalysisQuote] = []
     for assessment in report.assessments:
         if assessment.status not in set(AnalysisStatus):
@@ -181,9 +187,16 @@ def validate_analysis_report(request: AnalysisInput, report: AnalysisReport) -> 
             }
             if not formal and not assessment.quotes:
                 raise InvalidInput('Потенциальная проблема должна ссылаться на фрагмент')
+            if assessment.criterion in {
+                QualityCriterion.ATOMICITY,
+                QualityCriterion.COMPLETENESS,
+                QualityCriterion.UNAMBIGUITY,
+                QualityCriterion.VERIFIABILITY,
+                QualityCriterion.UNDERSTANDABILITY,
+            } and not any((q.requirement_id, q.revision_id) == target for q in assessment.quotes):
+                raise InvalidInput('Замечание к тексту требует цитаты из выбранной редакции')
         quotes.extend(assessment.quotes)
 
-    target = (request.target.requirement_id, request.target.revision_id)
     context_keys = {(source.requirement_id, source.revision_id) for source in request.context}
     for finding in report.relations:
         if finding.kind not in set(RelationKind):

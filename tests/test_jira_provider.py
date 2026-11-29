@@ -1,13 +1,17 @@
 """Контракт Atlassian HTTP, выбор сайта, ротация и безопасные отказы."""
 
+import asyncio
 import json
+from time import monotonic
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
 from cryptography.fernet import Fernet
 
+from tracereq.application.analysis_deadline import analysis_deadline
 from tracereq.application.jira_commands import ConnectJira
+from tracereq.domain.analysis import AnalysisTimedOut
 from tracereq.domain.jira import JiraUnavailable
 from tracereq.infrastructure.jira import AtlassianJiraProvider, FernetSecretCipher
 from tracereq.settings import Settings
@@ -18,6 +22,26 @@ def provider(handler):
         Settings(_env_file=None, jira_client_id='client-id', jira_client_secret='private-secret'),
         httpx.MockTransport(handler),
     )
+
+
+@pytest.mark.parametrize('operation', ['issue', 'refresh'])
+def test_analysis_deadline_bounds_jira_reads_and_refresh(operation):
+    closed = []
+
+    async def handler(request):
+        assert 0 < request.extensions['timeout']['read'] <= 0.5
+        try:
+            await asyncio.sleep(10)
+        finally:
+            closed.append(request.method)
+
+    jira = provider(handler)
+    with analysis_deadline(monotonic() + 0.5), pytest.raises(AnalysisTimedOut):
+        if operation == 'issue':
+            jira.issue('access', 'cloud', 'SCRUM-1')
+        else:
+            jira.refresh('refresh')
+    assert closed == ['GET' if operation == 'issue' else 'POST']
 
 
 def test_oauth_and_read_requests_follow_official_contract():

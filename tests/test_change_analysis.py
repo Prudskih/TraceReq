@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from tracereq.application.change_analysis import ReviewedChangeAnalyzer
+from tracereq.application.analysis_pipeline import ReviewedChangeAnalyzer
 from tracereq.application.change_analysis_jira import JiraChangeContextReader
 from tracereq.domain.analysis import (
     AnalysisContextScope,
@@ -147,7 +147,7 @@ def test_invalid_material_rejected_before_any_model_call(mutation):
         httpx.MockTransport(lambda r: pytest.fail('Unexpected request')),
     )
     with pytest.raises(InvalidInput):
-        provider.analyze(material)
+        ReviewedChangeAnalyzer(provider, provider).analyze(material)
 
 
 @pytest.mark.parametrize(
@@ -240,8 +240,11 @@ def test_jira_reader_strips_everything_except_the_three_allowed_issue_fields():
         id='PRIVATE ID',
         token='SECRET',
     )
-    service = SimpleNamespace(issues=lambda *args: SimpleNamespace(connected=True, issues=(issue,)))
+    service = SimpleNamespace(
+        analysis_issues=lambda *args: (SimpleNamespace(connected=True, issues=(issue,)), 2)
+    )
     context = JiraChangeContextReader(service).load(1, 10)
+    assert context.total_count == 2
     assert asdict(context)['issues'] == (
         {'key': 'SCRUM-1', 'summary': 'Название', 'status': 'To Do'},
     )

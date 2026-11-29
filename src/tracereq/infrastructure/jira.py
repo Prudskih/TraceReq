@@ -1,5 +1,6 @@
 """OAuth 3LO и чтение Jira через фиксированные HTTPS-узлы Atlassian."""
 
+import asyncio
 import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote, urlencode
@@ -8,6 +9,8 @@ from uuid import UUID
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
+from tracereq.application.analysis_deadline import remaining_analysis_time
+from tracereq.domain.analysis import AnalysisTimedOut
 from tracereq.domain.jira import JiraIssue, JiraProject, JiraTokens, JiraUnavailable
 from tracereq.settings import Settings
 
@@ -69,26 +72,59 @@ class AtlassianJiraProvider:
     def _request(
         self, method: str, url: str, *, token: str | None = None, body: dict | None = None
     ) -> object:
+        headers = {
+            'Accept': 'application/json',
+            **({'Authorization': 'Bearer ' + token} if token else {}),
+        }
+        remaining = remaining_analysis_time()
         try:
+            if remaining is not None and (
+                self._transport is None or isinstance(self._transport, httpx.AsyncBaseTransport)
+            ):
+                return asyncio.run(
+                    self._analysis_request(method, url, headers, body, self._transport)
+                )
+            timeout = min(5.0, remaining) if remaining is not None else 5.0
             with httpx.Client(
                 transport=self._transport,
-                timeout=httpx.Timeout(5, connect=3),
+                timeout=httpx.Timeout(timeout, connect=min(3.0, timeout)),
                 follow_redirects=False,
                 trust_env=False,
             ) as client:
-                response = client.request(
-                    method,
-                    url,
-                    headers={
-                        'Accept': 'application/json',
-                        **({'Authorization': 'Bearer ' + token} if token else {}),
-                    },
-                    json=body,
-                )
+                response = client.request(method, url, headers=headers, json=body)
                 response.raise_for_status()
                 return response.json()
         except (httpx.HTTPError, ValueError):
             # Never expose response bodies, token exchange payloads or Authorization headers.
+            raise JiraUnavailable() from None
+
+    async def _analysis_request(
+        self,
+        method: str,
+        url: str,
+        headers: dict[str, str],
+        body: dict | None,
+        transport: httpx.AsyncBaseTransport | None,
+    ) -> object:
+        remaining = remaining_analysis_time()
+        assert remaining is not None
+        timeout = min(5.0, remaining)
+        try:
+            async with (
+                asyncio.timeout(timeout),
+                httpx.AsyncClient(
+                    transport=transport,
+                    timeout=httpx.Timeout(timeout, connect=min(3.0, timeout)),
+                    follow_redirects=False,
+                    trust_env=False,
+                ) as client,
+            ):
+                response = await client.request(method, url, headers=headers, json=body)
+                response.raise_for_status()
+                return response.json()
+        except TimeoutError:
+            if remaining <= 5.0:
+                raise AnalysisTimedOut() from None
             raise JiraUnavailable() from None
 
     def _tokens(self, body: dict) -> JiraTokens:

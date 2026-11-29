@@ -1,14 +1,21 @@
 """Контекст ИИ: выбранная редакция и только действующие редакции того же проекта."""
 
 import json
-from dataclasses import asdict
+from collections.abc import Callable, Generator
+from dataclasses import asdict, replace
 from typing import Any
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, aliased, sessionmaker
 
 from tracereq.application.analysis_context import AnalysisContextPolicy, AnalysisContextSelector
-from tracereq.domain.analysis import AnalysisInput, AnalysisSource, RequirementFacts
+from tracereq.application.analysis_deadline import remaining_analysis_time
+from tracereq.domain.analysis import (
+    AnalysisContextScope,
+    AnalysisInput,
+    AnalysisSource,
+    RequirementFacts,
+)
 from tracereq.domain.change_analysis import ChangeAnalysisInput, ChangeRevision
 from tracereq.domain.errors import InvalidInput, NotFound
 from tracereq.infrastructure.persistence.models import (
@@ -69,57 +76,132 @@ def _attribute_bytes(snapshot: ChangeRevision) -> int:
 
 class SqlAlchemyAnalysisContextReader:
     def __init__(
-        self, factory: sessionmaker[Session], policy: AnalysisContextPolicy | None = None
+        self,
+        factory: sessionmaker[Session],
+        policy: AnalysisContextPolicy | None = None,
+        fits: Callable[[AnalysisInput | ChangeAnalysisInput], bool] | None = None,
     ) -> None:
         self._factory = factory
         self._selector = AnalysisContextSelector(policy or AnalysisContextPolicy())
+        self._fits = fits
 
     def load(self, project_id: int, requirement_id: int, revision_id: int) -> AnalysisInput:
-        return self._read(project_id, requirement_id, revision_id, False)[0]
+        with read_session(self._factory) as session:
+            revision = self._revision(session, project_id, requirement_id, revision_id)
+            target = _source(project_id, requirement_id, revision_id, revision.content)
+            linked_ids = self._linked_ids(session, project_id, requirement_id)
+            has_jira = session.scalar(
+                select(
+                    select(JiraBindingRow.requirement_id)
+                    .where(JiraBindingRow.requirement_id == requirement_id)
+                    .exists()
+                )
+            )
+            material = AnalysisInput(
+                target,
+                (),
+                RequirementFacts(
+                    has_identifier=True,
+                    has_priority=bool(revision.content.get('priority_id'))
+                    or bool(revision.content.get('priority')),
+                    has_requirement_links=bool(linked_ids),
+                    has_jira_links=bool(has_jira),
+                ),
+            )
+            context, scope = self._select(session, target, linked_ids, material)
+            return replace(material, context=context, context_scope=scope)
 
     def load_changes(
         self, project_id: int, requirement_id: int, revision_id: int
     ) -> ChangeAnalysisInput:
-        material, baseline, proposed = self._read(project_id, requirement_id, revision_id, True)
-        assert baseline is not None and proposed is not None and material.context_scope is not None
-        return ChangeAnalysisInput(baseline, proposed, material.context, material.context_scope)
-
-    def _read(
-        self, project_id: int, requirement_id: int, revision_id: int, with_baseline: bool
-    ) -> tuple[AnalysisInput, ChangeRevision | None, ChangeRevision | None]:
         with read_session(self._factory) as session:
-            revision = session.scalar(
-                select(RequirementRevisionRow)
-                .join(RequirementRow, RequirementRow.id == RequirementRevisionRow.requirement_id)
-                .where(
-                    RequirementRow.project_id == project_id,
-                    RequirementRow.id == requirement_id,
-                    RequirementRevisionRow.id == revision_id,
+            revision = self._revision(session, project_id, requirement_id, revision_id)
+            requirement = session.get(RequirementRow, requirement_id)
+            assert requirement is not None
+            if requirement.active_revision_id is None:
+                raise InvalidInput('Нет действующей редакции для сравнения')
+            if requirement.active_revision_id == revision_id:
+                raise InvalidInput('Выберите редакцию, отличную от действующей')
+            active = session.scalar(
+                select(RequirementRevisionRow).where(
+                    RequirementRevisionRow.id == requirement.active_revision_id,
+                    RequirementRevisionRow.requirement_id == requirement_id,
                 )
             )
-            if revision is None:
-                raise NotFound('Редакция требования не найдена')
-            target = _source(project_id, requirement_id, revision_id, revision.content)
-            baseline = proposed = None
-            if with_baseline:
-                requirement = session.get(RequirementRow, requirement_id)
-                assert requirement is not None
-                if requirement.active_revision_id is None:
-                    raise InvalidInput('Нет действующей редакции для сравнения')
-                if requirement.active_revision_id == revision_id:
-                    raise InvalidInput('Выберите редакцию, отличную от действующей')
-                active = session.scalar(
-                    select(RequirementRevisionRow).where(
-                        RequirementRevisionRow.id == requirement.active_revision_id,
-                        RequirementRevisionRow.requirement_id == requirement_id,
-                    )
-                )
-                if active is None:
-                    raise InvalidInput('Действующая редакция не найдена')
-                baseline, proposed = (
-                    _change_revision(project_id, active),
-                    _change_revision(project_id, revision),
-                )
+            if active is None:
+                raise InvalidInput('Действующая редакция не найдена')
+            baseline = _change_revision(project_id, active)
+            proposed = _change_revision(project_id, revision)
+            material = ChangeAnalysisInput(baseline, proposed, (), self._selector.scope())
+            if not material.changed_fields:
+                return material
+            linked_ids = self._linked_ids(session, project_id, requirement_id)
+            context, scope = self._select(
+                session,
+                proposed.source,
+                linked_ids,
+                material,
+                baseline.source,
+                _attribute_bytes(baseline) + _attribute_bytes(proposed),
+            )
+            return replace(material, context=context, context_scope=scope)
+
+    @staticmethod
+    def _revision(
+        session: Session, project_id: int, requirement_id: int, revision_id: int
+    ) -> RequirementRevisionRow:
+        remaining_analysis_time()
+        revision = session.scalar(
+            select(RequirementRevisionRow)
+            .join(RequirementRow, RequirementRow.id == RequirementRevisionRow.requirement_id)
+            .where(
+                RequirementRow.project_id == project_id,
+                RequirementRow.id == requirement_id,
+                RequirementRevisionRow.id == revision_id,
+            )
+        )
+        if revision is None:
+            raise NotFound('Редакция требования не найдена')
+        return revision
+
+    @staticmethod
+    def _linked_ids(session: Session, project_id: int, requirement_id: int) -> frozenset[int]:
+        remaining_analysis_time()
+        source_req = aliased(RequirementRow)
+        target_req = aliased(RequirementRow)
+        links = session.execute(
+            select(LinkRow.source_requirement_id, LinkRow.target_requirement_id)
+            .join(source_req, source_req.id == LinkRow.source_requirement_id)
+            .join(target_req, target_req.id == LinkRow.target_requirement_id)
+            .where(
+                source_req.project_id == project_id,
+                target_req.project_id == project_id,
+                or_(
+                    LinkRow.source_requirement_id == requirement_id,
+                    LinkRow.target_requirement_id == requirement_id,
+                ),
+            )
+        ).all()
+        return frozenset(
+            related_id for link in links for related_id in link if related_id != requirement_id
+        )
+
+    def _select(
+        self,
+        session: Session,
+        target: AnalysisSource,
+        linked_ids: frozenset[int],
+        material: AnalysisInput | ChangeAnalysisInput,
+        reference: AnalysisSource | None = None,
+        reserved_bytes: int = 0,
+    ) -> tuple[tuple[AnalysisSource, ...], AnalysisContextScope]:
+        def fits(context: tuple[AnalysisSource, ...], scope: AnalysisContextScope) -> bool:
+            return self._fits is None or self._fits(
+                replace(material, context=context, context_scope=scope)
+            )
+
+        def candidates() -> Generator[AnalysisSource, None, None]:
+            remaining_analysis_time()
             # The publication pointer, not a user-defined status label, determines
             # which revision is in force. Proposal heads never enter this query.
             rows = session.scalars(
@@ -130,63 +212,28 @@ class SqlAlchemyAnalysisContextReader:
                     & (RequirementRow.id == RequirementRevisionRow.requirement_id),
                 )
                 .where(
-                    RequirementRow.project_id == project_id,
-                    RequirementRow.id != requirement_id,
+                    RequirementRow.project_id == target.project_id,
+                    RequirementRow.id != target.requirement_id,
                     RequirementRow.archived_at.is_(None),
                 )
                 .order_by(RequirementRow.id)
                 .execution_options(yield_per=100)
             )
-            candidates = (
-                _source(project_id, row.requirement_id, row.id, row.content) for row in rows
-            )
-            source_req = aliased(RequirementRow)
-            target_req = aliased(RequirementRow)
-            links = session.execute(
-                select(LinkRow.source_requirement_id, LinkRow.target_requirement_id)
-                .join(source_req, source_req.id == LinkRow.source_requirement_id)
-                .join(target_req, target_req.id == LinkRow.target_requirement_id)
-                .where(
-                    source_req.project_id == project_id,
-                    target_req.project_id == project_id,
-                    or_(
-                        LinkRow.source_requirement_id == requirement_id,
-                        LinkRow.target_requirement_id == requirement_id,
-                    ),
-                )
-            ).all()
-            linked_ids = frozenset(
-                related_id for link in links for related_id in link if related_id != requirement_id
-            )
             try:
-                context, scope = self._selector.select(
-                    target,
-                    candidates,
-                    linked_ids,
-                    baseline.source if baseline is not None else None,
-                    _attribute_bytes(baseline) + _attribute_bytes(proposed)
-                    if baseline is not None and proposed is not None
-                    else 0,
-                )
+                for row in rows:
+                    yield _source(target.project_id, row.requirement_id, row.id, row.content)
             finally:
                 rows.close()
-            has_jira = session.scalar(
-                select(
-                    select(JiraBindingRow.requirement_id)
-                    .where(JiraBindingRow.requirement_id == requirement_id)
-                    .exists()
-                )
-            )
-            material = AnalysisInput(
+
+        rows = candidates()
+        try:
+            return self._selector.select(
                 target,
-                context,
-                RequirementFacts(
-                    has_identifier=True,
-                    has_priority=bool(revision.content.get('priority_id'))
-                    or bool(revision.content.get('priority')),
-                    has_requirement_links=bool(links),
-                    has_jira_links=bool(has_jira),
-                ),
-                context_scope=scope,
+                rows,
+                linked_ids,
+                reference,
+                reserved_bytes,
+                fits=fits if self._fits is not None else None,
             )
-            return material, baseline, proposed
+        finally:
+            rows.close()

@@ -6,6 +6,7 @@ from secrets import token_urlsafe
 from time import monotonic
 from urllib.parse import quote
 
+from tracereq.application.analysis_deadline import remaining_analysis_time
 from tracereq.application.authorization import AuthorizationService
 from tracereq.application.jira_ports import JiraProvider, SecretCipher
 from tracereq.application.ports import UnitOfWork
@@ -102,6 +103,7 @@ class JiraService:
         # SQLite and PostgreSQL serialize rotation of the same shared grant.
         try:
             grant = self._uow.jira.lock_grant(connection.grant_id)
+            remaining_analysis_time()
             if grant.expires_at <= now() + timedelta(seconds=30):
                 tokens = self._provider.refresh(self._cipher.decrypt(grant.refresh))
                 self._uow.jira.update_grant(grant.id, self._encrypted(tokens))
@@ -117,12 +119,27 @@ class JiraService:
             raise NotFound('Требование не найдено')
 
     def issues(self, project_id: int, requirement_id: int) -> JiraIssueList:
+        return self._issues(project_id, requirement_id, None)[0]
+
+    def analysis_issues(
+        self, project_id: int, requirement_id: int, limit: int
+    ) -> tuple[JiraIssueList, int]:
+        return self._issues(project_id, requirement_id, limit)
+
+    def _issues(
+        self, project_id: int, requirement_id: int, limit: int | None
+    ) -> tuple[JiraIssueList, int]:
         self._requirement(project_id, requirement_id, Permission.VIEW_PROJECT)
+        remaining_analysis_time()
         connection = self._uow.jira.connection(project_id)
         if connection is None:
-            return JiraIssueList(False, ())
+            return JiraIssueList(False, ()), 0
         bindings = self._uow.jira.bindings(requirement_id)
         self._uow.rollback()
+        total = len(bindings)
+        if limit is not None:
+            bindings = bindings[:limit]
+        remaining_analysis_time()
         token = None
         if bindings:
             try:
@@ -132,6 +149,7 @@ class JiraService:
         items = []
         deadline = monotonic() + 10
         for binding in bindings:
+            remaining_analysis_time()
             issue = None
             if token is not None and monotonic() < deadline:
                 try:
@@ -156,7 +174,7 @@ class JiraService:
                     issue is not None,
                 )
             )
-        return JiraIssueList(True, tuple(items))
+        return JiraIssueList(True, tuple(items)), total
 
     def add(self, project_id: int, requirement_id: int, issue_key: str) -> None:
         self._requirement(project_id, requirement_id, Permission.MANAGE_LINKS)

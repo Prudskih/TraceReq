@@ -2,12 +2,14 @@
 
 import json
 from dataclasses import asdict, replace
+from time import monotonic
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from pydantic import SecretStr
 
+from tracereq.application.analysis_deadline import analysis_deadline
 from tracereq.application.analysis_pipeline import ReviewedRequirementAnalyzer
 from tracereq.domain.analysis import (
     AnalysisInput,
@@ -15,6 +17,7 @@ from tracereq.domain.analysis import (
     AnalysisResultRejected,
     AnalysisSource,
     AnalysisStatus,
+    AnalysisTimedOut,
     AnalysisUnavailable,
     CriterionAssessment,
     QualityCriterion,
@@ -25,6 +28,7 @@ from tracereq.infrastructure.opencode_analysis import (
     OpenCodeAnalysisConfig,
     OpenCodeRequirementAnalyzer,
 )
+from tracereq.infrastructure.opencode_prompt import checked_report_data, prompt, request_body
 from tracereq.infrastructure.opencode_transport import OpenCodeTextGenerator
 
 REQUEST = AnalysisInput(
@@ -114,9 +118,13 @@ def test_safe_failure_without_retry_redirect_or_fallback(status):
 def test_connection_check_uses_server_info_without_generation(status, content_type, error):
     def handler(request):
         assert request.method == 'GET'
-        assert request.url.path == '/api/info'
         assert request.headers['Authorization'] == 'Bearer local-token'
         assert not request.content
+        if request.url.path == '/api/model' and error is None:
+            return httpx.Response(
+                200, json={'data': [{'providerID': 'openai', 'modelID': 'gpt-6.2-sol'}]}
+            )
+        assert request.url.path == '/api/info'
         return httpx.Response(status, headers={'Content-Type': content_type})
 
     config = OpenCodeAnalysisConfig(base_url='http://opencode.test', token=SecretStr('local-token'))
@@ -131,6 +139,10 @@ def test_connection_check_uses_server_info_without_generation(status, content_ty
 def test_standalone_server_password_is_used_for_check_and_generation():
     def handler(request):
         assert request.headers['Authorization'] == 'Basic b3BlbmNvZGU6dGVzdC1wYXNzd29yZA=='
+        if request.url.path == '/api/model':
+            return httpx.Response(
+                200, json={'data': [{'providerID': 'openai', 'modelID': 'gpt-6.2-sol'}]}
+            )
         return httpx.Response(200, json={'data': {'text': 'result'}})
 
     config = OpenCodeAnalysisConfig(base_url='http://opencode.test', password='test-password')
@@ -171,8 +183,100 @@ def test_timeout_is_not_retried():
     def handler(request):
         raise httpx.ReadTimeout('private', request=request)
 
-    with pytest.raises(AnalysisUnavailable):
+    with pytest.raises(AnalysisTimedOut, match='ожидания ответа OpenCode'):
         adapter(handler).analyze(REQUEST)
+
+
+@pytest.mark.parametrize(
+    'status,body,expected',
+    [
+        (401, {'message': 'SECRET'}, 'OPENCODE_PASSWORD'),
+        (404, {'_tag': 'ModelNotFoundError', 'message': 'SECRET'}, 'модель недоступна'),
+        (422, {'_tag': 'UnsupportedModelError', 'message': 'SECRET'}, 'модель недоступна'),
+        (404, {'message': 'SECRET'}, 'несовместим'),
+        (504, {'message': 'SECRET'}, 'ожидания ответа OpenCode'),
+    ],
+)
+def test_generation_diagnostics_use_safe_error_categories(status, body, expected):
+    with pytest.raises(AnalysisUnavailable, match=expected) as caught:
+        adapter(lambda r: httpx.Response(status, json=body)).analyze(REQUEST)
+    assert 'SECRET' not in str(caught.value)
+
+
+def test_saved_model_must_be_present_and_enabled_in_server_catalog():
+    def handler(request):
+        if request.url.path == '/api/model':
+            return httpx.Response(
+                200,
+                json={
+                    'data': [
+                        {'providerID': 'openai', 'modelID': 'selected', 'enabled': False},
+                        {'providerID': 'other', 'modelID': 'selected', 'enabled': True},
+                    ]
+                },
+            )
+        return httpx.Response(200, json={})
+
+    config = OpenCodeAnalysisConfig(base_url='http://opencode.test', model='selected')
+    with pytest.raises(AnalysisUnavailable, match='модель недоступна'):
+        OpenCodeTextGenerator(config, httpx.MockTransport(handler)).check_connection()
+
+
+def test_deadline_expired_after_analysis_prevents_reviewer(monkeypatch):
+    expires_at = monotonic() + 10
+
+    def analyze(request):
+        monkeypatch.setattr('tracereq.application.analysis_deadline.monotonic', lambda: expires_at)
+        return report()
+
+    analyzer = SimpleNamespace(analyze=analyze)
+    reviewer = SimpleNamespace(review=lambda *args: pytest.fail('Unexpected reviewer call'))
+    with analysis_deadline(expires_at), pytest.raises(AnalysisTimedOut):
+        ReviewedRequirementAnalyzer(analyzer, reviewer).analyze(REQUEST)
+
+
+def test_serialized_reviewer_budget_is_checked_before_analysis():
+    request = replace(REQUEST, target=replace(REQUEST.target, description='Ё "\\\n' * 100))
+    preliminary_limit = 6000
+    reviewer = request_body('openai', 'gpt-6.2-sol', prompt(request, {}))
+    limit = len(reviewer) - 2 + preliminary_limit
+    calls = []
+
+    def handler(request):
+        calls.append(len(request.content))
+        return httpx.Response(200, json=response(report('Вывод с "цитатой"\n')))
+
+    too_small = adapter(handler, max_input_bytes=limit - 1, max_preliminary_bytes=preliminary_limit)
+    with pytest.raises(AnalysisUnavailable, match='бюджет запроса'):
+        too_small.analyze(request)
+    assert calls == []
+    gateway = adapter(handler, max_input_bytes=limit, max_preliminary_bytes=preliminary_limit)
+    ReviewedRequirementAnalyzer(gateway, gateway).analyze(request)
+    assert len(calls) == 2 and max(calls) <= limit
+
+
+def test_preliminary_report_over_reserve_stops_before_reviewer():
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json=response(report('"' * 1000)))
+
+    gateway = adapter(handler, max_preliminary_bytes=5000)
+    with pytest.raises(AnalysisResultRejected, match='резерв для проверки'):
+        ReviewedRequirementAnalyzer(gateway, gateway).analyze(REQUEST)
+    assert len(calls) == 1
+
+
+def test_embedded_report_size_matches_actual_wire_delta():
+    candidate = report('Ё "\\\n')
+    before = request_body('openai', 'gpt-6.2-sol', prompt(REQUEST, {}))
+    data = checked_report_data(candidate, 32_000)
+    after = request_body('openai', 'gpt-6.2-sol', prompt(REQUEST, data))
+    limit = len(after) - (len(before) - 2)
+    assert checked_report_data(candidate, limit) == data
+    with pytest.raises(AnalysisResultRejected):
+        checked_report_data(candidate, limit - 1)
 
 
 @pytest.mark.parametrize(
@@ -206,8 +310,9 @@ def test_missing_config_or_large_input_never_reaches_gateway(overrides):
 
 def test_foreign_material_never_reaches_gateway():
     request = replace(REQUEST, context=(replace(REQUEST.target, project_id=2),))
+    provider = adapter(lambda r: pytest.fail('Unexpected request'))
     with pytest.raises(InvalidInput):
-        adapter(lambda r: pytest.fail('Unexpected request')).analyze(request)
+        ReviewedRequirementAnalyzer(provider, provider).analyze(request)
 
 
 @pytest.mark.parametrize(
@@ -217,6 +322,7 @@ def test_foreign_material_never_reaches_gateway():
         'http://user:pass@localhost:4096',
         'http://localhost:4096/api',
         'http://localhost:4096?token=secret',
+        'http://localhost:invalid-port',
     ],
 )
 def test_invalid_gateway_url_is_rejected(url):

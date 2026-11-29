@@ -5,11 +5,12 @@ from tracereq.domain.change_analysis import ChangeJiraContext, ChangeJiraIssue
 
 
 class JiraChangeContextReader:
-    def __init__(self, service: JiraService) -> None:
+    def __init__(self, service: JiraService, limit: int = 20) -> None:
         self._service = service
+        self._limit = limit
 
     def load(self, project_id: int, requirement_id: int) -> ChangeJiraContext:
-        result = self._service.issues(project_id, requirement_id)
+        result, total = self._service.analysis_issues(project_id, requirement_id, self._limit)
         return ChangeJiraContext(
             result.connected,
             tuple(
@@ -20,4 +21,5 @@ class JiraChangeContextReader:
                 )
                 for item in result.issues
             ),
+            total,
         )

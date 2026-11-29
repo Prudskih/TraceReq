@@ -54,6 +54,8 @@ class ChangeJiraIssue:
 class ChangeJiraContext:
     connected: bool = False
     issues: tuple[ChangeJiraIssue, ...] = ()
+    # Application metadata for showing the selection scope in the final report.
+    total_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +139,6 @@ def validate_change_input(request: ChangeAnalysisInput) -> None:
 
 
 def validate_change_report(request: ChangeAnalysisInput, report: ChangeAnalysisReport) -> None:
-    validate_change_input(request)
     if not report.summary.strip() or any(not text.strip() for text in report.recommendations):
         raise InvalidInput('Отчёт должен содержать объяснение')
     fields = [item.field for item in report.changes]

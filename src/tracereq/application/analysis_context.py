@@ -1,12 +1,12 @@
 """Детерминированный отбор снимков без дополнительного обращения к модели."""
 
-import heapq
 import json
 import re
-from collections.abc import Iterable
-from dataclasses import asdict, dataclass
+from collections.abc import Callable, Iterable
+from dataclasses import asdict, dataclass, replace
 from math import sqrt
 
+from tracereq.application.analysis_deadline import remaining_analysis_time
 from tracereq.domain.analysis import AnalysisContextScope, AnalysisSource, AnalysisUnavailable
 from tracereq.domain.errors import InvalidInput
 
@@ -43,6 +43,11 @@ class AnalysisContextSelector:
     def __init__(self, policy: AnalysisContextPolicy) -> None:
         self._policy = policy
 
+    def scope(self, eligible: int = 0, matching: int = 0) -> AnalysisContextScope:
+        return AnalysisContextScope(
+            eligible, matching, 0, self._policy.max_requirements, self._policy.max_source_bytes
+        )
+
     def select(
         self,
         target: AnalysisSource,
@@ -50,6 +55,8 @@ class AnalysisContextSelector:
         linked_ids: frozenset[int] = frozenset(),
         reference: AnalysisSource | None = None,
         reserved_bytes: int = 0,
+        *,
+        fits: Callable[[tuple[AnalysisSource, ...], AnalysisContextScope], bool] | None = None,
     ) -> tuple[tuple[AnalysisSource, ...], AnalysisContextScope]:
         if reserved_bytes < 0:
             raise ValueError('Резерв размера контекста не может быть отрицательным')
@@ -63,9 +70,10 @@ class AnalysisContextSelector:
         query = _terms(target.title + ' ' + target.description)
         if reference is not None:
             query |= _terms(reference.title + ' ' + reference.description)
-        heap: list[tuple[tuple[bool, float, int, int], AnalysisSource, int]] = []
+        ranked: list[tuple[tuple[bool, float, int, int], AnalysisSource, int]] = []
         eligible = matching = 0
         for source in candidates:
+            remaining_analysis_time()
             if source.project_id != target.project_id:
                 raise InvalidInput('Кандидат контекста принадлежит другому проекту')
             if source.requirement_id == target.requirement_id:
@@ -82,20 +90,22 @@ class AnalysisContextSelector:
                 continue
             score = overlap / sqrt(max(1, len(title | description)))
             rank = (linked, score, -source.requirement_id, -source.revision_id)
-            entry = (rank, source, size)
-            if len(heap) < self._policy.max_requirements:
-                heapq.heappush(heap, entry)
-            elif rank > heap[0][0]:
-                heapq.heapreplace(heap, entry)
-        selected = []
-        for _, source, size in sorted(heap, key=lambda item: item[0], reverse=True):
-            if size <= remaining:
-                selected.append(source)
-                remaining -= size
-        return tuple(selected), AnalysisContextScope(
-            eligible,
-            matching,
-            len(selected),
-            self._policy.max_requirements,
-            self._policy.max_source_bytes,
-        )
+            ranked.append((rank, source, size))
+        scope = self.scope(eligible, matching)
+        if fits is not None and not fits((), scope):
+            raise AnalysisUnavailable('Исходные редакции и инструкции превышают бюджет запроса ИИ.')
+        selected: tuple[AnalysisSource, ...] = ()
+        for _, source, size in sorted(ranked, key=lambda item: item[0], reverse=True):
+            remaining_analysis_time()
+            if len(selected) == self._policy.max_requirements:
+                break
+            if size > remaining:
+                continue
+            proposed = (*selected, source)
+            if fits is not None and not fits(
+                proposed, replace(scope, selected_count=len(proposed))
+            ):
+                continue
+            selected = proposed
+            remaining -= size
+        return selected, replace(scope, selected_count=len(selected))

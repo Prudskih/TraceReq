@@ -12,11 +12,11 @@ window.RequirementChangeAnalysis = (() => {
     }
     function render(report, host, projectId) {
         node('h4',`Сравнение: действующая редакция #${report.baseline_revision_id} → выбранная #${report.proposed_revision_id}`,host);
+        if(!report.changes.length)return;
         node('p',report.summary,host);
         const scope=report.context_scope;
         if(scope)node('p',`Контекст влияния: ${scope.selected_count} из ${scope.eligible_count} других действующих требований. Выводы ограничены этой выборкой.`,host);
         node('h4','Что изменилось',host);
-        if(!report.changes.length)node('p','Поля редакций совпадают.',host);
         for(const change of report.changes) {node('h5',fields[change.field],host);node('p',change.explanation,host);}
         node('h4','Влияние на требования',host);
         if(!report.requirement_impacts.length)node('p','Нет отобранных требований для оценки влияния.',host);
@@ -26,6 +26,7 @@ window.RequirementChangeAnalysis = (() => {
         }
         node('h4','Влияние на привязанные задачи Jira',host);
         if(!report.jira.connected)node('p','Jira не подключена. Влияние на задачи не оценивалось.',host);
+        else if(report.jira.total_count>report.jira.issues.length)node('p',`В анализ вошло задач Jira: ${report.jira.issues.length} из ${report.jira.total_count} привязанных.`,host);
         else if(!report.jira.issues.length)node('p','У требования нет привязанных задач Jira.',host);
         for(const impact of report.jira_impacts) {
             const issue=report.jira.issues.find(item=>item.key===impact.key);
@@ -52,7 +53,7 @@ window.RequirementChangeAnalysis = (() => {
                 const response=await TraceReqAuth.fetch(`/api/projects/${projectId}/requirements/${requirement.id}/revisions/${revisionId}/change-analysis`,{method:'POST',signal:controller.signal});
                 const report=await response.json();if(disposed)return;
                 if(!response.ok)throw new Error(report.error||'Не удалось сравнить редакции.');
-                render(report,output,projectId);status.textContent='Проверка завершена.';
+                render(report,output,projectId);status.textContent=report.changes.length?'Проверка завершена.':report.summary;
             }catch(error){if(!disposed){output.replaceChildren();status.textContent=error.message;}}
             finally{pending=false;if(!disposed)button.disabled=false;}
         };

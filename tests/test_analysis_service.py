@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from tracereq.application.analysis import AnalysisService
+from tracereq.application.analysis_pipeline import ReviewedRequirementAnalyzer
 from tracereq.application.authorization import AuthorizationService
 from tracereq.domain.access import Membership, ProjectRole
 from tracereq.domain.analysis import (
@@ -47,6 +48,28 @@ def assessment(result, criterion):
     return next(item for item in result.assessments if item.criterion == criterion)
 
 
+@pytest.mark.parametrize(
+    'criterion',
+    [
+        QualityCriterion.ATOMICITY,
+        QualityCriterion.COMPLETENESS,
+        QualityCriterion.UNAMBIGUITY,
+        QualityCriterion.VERIFIABILITY,
+        QualityCriterion.UNDERSTANDABILITY,
+    ],
+)
+def test_text_problem_requires_exact_quote_from_the_selected_revision(criterion):
+    result = report()
+    invalid = CriterionAssessment(
+        criterion, AnalysisStatus.POTENTIAL_PROBLEM, 'Объяснение', (RELATED_QUOTE,)
+    )
+    other = tuple(item for item in result.assessments if item.criterion != criterion)
+    with pytest.raises(InvalidInput, match='выбранной редакции'):
+        validate_analysis_report(REQUEST, replace(result, assessments=(*other, invalid)))
+    valid = replace(invalid, quotes=(TARGET_QUOTE, RELATED_QUOTE))
+    validate_analysis_report(REQUEST, replace(result, assessments=(*other, valid)))
+
+
 def environment(*, roles=frozenset({ProjectRole.ANALYST}), admin=False, outsider=False):
     events = []
     membership = None if outsider else Membership(1, 7, roles)
@@ -80,7 +103,10 @@ def environment(*, roles=frozenset({ProjectRole.ANALYST}), admin=False, outsider
         uow,
         AuthorizationService(uow, principal),
         SimpleNamespace(load=load),
-        SimpleNamespace(analyze=analyze),
+        ReviewedRequirementAnalyzer(
+            SimpleNamespace(analyze=analyze),
+            SimpleNamespace(review=lambda request, candidate: analyzer.value),
+        ),
     )
     return SimpleNamespace(service=service, context=context, analyzer=analyzer, events=events)
 
