@@ -7,6 +7,7 @@ from typing import Self
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from tracereq.application.analysis_ports import AnalysisSettingsRepository
 from tracereq.application.jira_ports import JiraRepository
 from tracereq.application.ports import (
     ApprovalRepository,
@@ -29,6 +30,9 @@ from tracereq.infrastructure.persistence.access import (
     SqlAlchemyMembershipRepository,
     SqlAlchemyProjectCreationGrantRepository,
 )
+from tracereq.infrastructure.persistence.analysis_settings import (
+    SqlAlchemyAnalysisSettingsRepository,
+)
 from tracereq.infrastructure.persistence.approvals import SqlAlchemyApprovalRepository
 from tracereq.infrastructure.persistence.catalogs import SqlAlchemyCatalogRepository
 from tracereq.infrastructure.persistence.comments import SqlAlchemyCommentRepository
@@ -47,6 +51,7 @@ from tracereq.infrastructure.persistence.revisions import SqlAlchemyRevisionRepo
 
 
 class SqlAlchemyUnitOfWork:
+    analysis_settings: AnalysisSettingsRepository
     jira: JiraRepository
     escalations: EscalationRepository
     approvals: ApprovalRepository
@@ -91,6 +96,7 @@ class SqlAlchemyUnitOfWork:
 
     def __enter__(self) -> Self:
         self._session = self._session_factory()
+        self.analysis_settings = SqlAlchemyAnalysisSettingsRepository(self._session)
         self.jira = SqlAlchemyJiraRepository(self._session)
         self.escalations = SqlAlchemyEscalationRepository(self._session)
         self.approvals = SqlAlchemyApprovalRepository(self._session)

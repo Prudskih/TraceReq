@@ -11,11 +11,22 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 
+from tracereq.application.analysis_pipeline import ReviewedRequirementAnalyzer
+from tracereq.application.analysis_ports import RequirementAnalyzer
+from tracereq.application.change_analysis import ReviewedChangeAnalyzer
+from tracereq.application.change_analysis_ports import ChangeAnalyzer
 from tracereq.application.jira_ports import JiraProvider
 from tracereq.application.ports import ReportExporter
+from tracereq.domain.analysis import DEFAULT_ANALYSIS_MODEL, AnalysisUnavailable
 from tracereq.infrastructure.documents.xlsx import XlsxExporter
 from tracereq.infrastructure.jira import AtlassianJiraProvider, FernetSecretCipher
 from tracereq.infrastructure.keycloak import KeycloakIdentityProvider
+from tracereq.infrastructure.opencode_analysis import (
+    OpenCodeAnalysisConfig,
+    OpenCodeRequirementAnalyzer,
+)
+from tracereq.infrastructure.opencode_changes import OpenCodeChangeAnalyzer
+from tracereq.infrastructure.opencode_transport import OpenCodeTextGenerator
 from tracereq.infrastructure.persistence.database import create_database_engine
 from tracereq.settings import Settings
 from tracereq.web.dependencies import get_principal
@@ -23,6 +34,7 @@ from tracereq.web.errors import register_error_handlers
 from tracereq.web.identity_provider import IdentityProvider
 from tracereq.web.routers import (
     access,
+    analysis,
     approvals,
     authentication,
     catalogs,
@@ -44,6 +56,8 @@ def create_app(
     report_exporter: ReportExporter | None = None,
     identity_provider: IdentityProvider | None = None,
     jira_provider: JiraProvider | None = None,
+    analysis_factory: Callable[[str], RequirementAnalyzer] | None = None,
+    change_analysis_factory: Callable[[str], ChangeAnalyzer] | None = None,
 ) -> FastAPI:
     config = settings if settings is not None else Settings()
 
@@ -58,6 +72,42 @@ def create_app(
 
     app = FastAPI(title='TraceReq', version='0.2.0', lifespan=lifespan)
     app.state.settings = config
+
+    def gateway_config(model: str = DEFAULT_ANALYSIS_MODEL) -> OpenCodeAnalysisConfig:
+        if not config.opencode_base_url.strip():
+            raise AnalysisUnavailable('Укажите OPENCODE_BASE_URL в .env и перезапустите TraceReq.')
+        try:
+            return OpenCodeAnalysisConfig(
+                base_url=config.opencode_base_url,
+                token=config.opencode_token,
+                password=config.opencode_password,
+                model=model,
+                timeout_seconds=config.analysis_timeout_seconds,
+            )
+        except ValueError:
+            raise AnalysisUnavailable(
+                'Проверьте OPENCODE_BASE_URL в .env и перезапустите TraceReq.'
+            ) from None
+
+    def default_analysis_factory(model: str) -> RequirementAnalyzer:
+        gateway = gateway_config(model)
+        return ReviewedRequirementAnalyzer(
+            OpenCodeRequirementAnalyzer(gateway), OpenCodeRequirementAnalyzer(gateway)
+        )
+
+    def default_change_analysis_factory(model: str) -> ChangeAnalyzer:
+        gateway = gateway_config(model)
+        return ReviewedChangeAnalyzer(
+            OpenCodeChangeAnalyzer(gateway), OpenCodeChangeAnalyzer(gateway)
+        )
+
+    app.state.analysis_factory = analysis_factory or default_analysis_factory
+    app.state.change_analysis_factory = change_analysis_factory or default_change_analysis_factory
+
+    def check_analysis_connection() -> None:
+        OpenCodeTextGenerator(gateway_config()).check_connection()
+
+    app.state.check_analysis_connection = check_analysis_connection
     app.state.jira_provider = (
         jira_provider if jira_provider is not None else AtlassianJiraProvider(config)
     )
@@ -114,6 +164,7 @@ def create_app(
         approvals.batch_router,
         changes.router,
         jira.router,
+        analysis.router,
     ):
         api.include_router(router)
     app.include_router(api)

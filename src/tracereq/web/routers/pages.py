@@ -221,6 +221,7 @@ def project_settings(
         context={
             'project': service.get(project_id),
             'principal': principal,
+            'opencode_configured': bool(request.app.state.settings.opencode_base_url.strip()),
             **project_navigation(project_id, access),
         },
     )

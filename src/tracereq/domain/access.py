@@ -33,6 +33,7 @@ class Permission(StrEnum):
     DELETE_REQUIREMENT = 'delete_requirement'
     MANAGE_LINKS = 'manage_links'
     EXPORT_MATRIX = 'export_matrix'
+    ANALYZE_REQUIREMENT = 'analyze_requirement'
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +74,7 @@ def permissions_for_roles(roles: frozenset[ProjectRole]) -> frozenset[Permission
                 Permission.ESCALATE_REQUIREMENT,
                 Permission.MANAGE_LINKS,
                 Permission.EXPORT_MATRIX,
+                Permission.ANALYZE_REQUIREMENT,
             }
         )
     if ProjectRole.LEAD_ANALYST in roles:

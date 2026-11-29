@@ -157,6 +157,7 @@ class RequirementRow(Base):
     )
     project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(500), nullable=False)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime)
     description: Mapped[str | None] = mapped_column(Text)
     # Compatibility columns retain the old SQL enum types. Catalog IDs below are
     # authoritative; custom entries use a fallback only in these legacy columns.
@@ -479,6 +480,15 @@ class JiraGrantRow(Base):
     refresh: Mapped[str] = mapped_column(Text)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
     version: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
+
+
+class AnalysisSettingsRow(Base):
+    __tablename__ = 'analysis_settings'
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey('projects.id', ondelete='CASCADE'), primary_key=True
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    model: Mapped[str] = mapped_column(String(100), nullable=False)
 
 
 class JiraConnectionRow(Base):

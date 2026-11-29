@@ -59,3 +59,15 @@ Thumbs.db
 .coverage
 htmlcov/
 coverage.xml
+
+# Documentation is maintained only in the local development workspace.
+/docs/
+*.md
+*.mdx
+*.rst
+*.adoc
+*.doc
+*.docx
+*.odt
+*.rtf
+*.pdf

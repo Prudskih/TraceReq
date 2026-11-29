@@ -3,7 +3,6 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from itertools import groupby
-from sqlite3 import Connection
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -16,24 +15,7 @@ from tracereq.infrastructure.persistence.models import (
     LinkTypeEntryRow,
     RequirementRow,
 )
-
-
-@contextmanager
-def read_session(factory: sessionmaker[Session]) -> Iterator[Session]:
-    with factory() as session:
-        bind = session.get_bind()
-        if bind.dialect.name == 'postgresql':
-            session.connection(execution_options={'isolation_level': 'REPEATABLE READ'})
-        else:
-            connection = session.connection()
-            raw = connection.connection.driver_connection
-            assert isinstance(raw, Connection)
-            if not raw.in_transaction:
-                connection.exec_driver_sql('BEGIN')
-        try:
-            yield session
-        finally:
-            session.rollback()
+from tracereq.infrastructure.persistence.read_session import read_session
 
 
 def matrix_area(

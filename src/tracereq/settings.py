@@ -31,3 +31,9 @@ class Settings(BaseSettings):
     jira_client_id: str = ''
     jira_client_secret: SecretStr = SecretStr('')
     jira_token_key: SecretStr = SecretStr('')
+    opencode_base_url: str = ''
+    opencode_token: SecretStr = SecretStr('')
+    opencode_password: SecretStr = SecretStr('')
+    analysis_timeout_seconds: float = Field(default=90, gt=0, le=300)
+    analysis_context_limit: int = Field(default=20, ge=1, le=100)
+    analysis_context_max_bytes: int = Field(default=100_000, ge=1000, le=150_000)

@@ -7,6 +7,7 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, Protocol
 
+from tracereq.application.analysis_ports import AnalysisSettingsRepository
 from tracereq.application.jira_ports import JiraRepository
 from tracereq.domain.access import Membership, ProjectMember, ProjectRole
 from tracereq.domain.approvals import (
@@ -111,6 +112,7 @@ class HistoryRepository(Protocol):
 
 
 class UnitOfWork(Protocol):
+    analysis_settings: AnalysisSettingsRepository
     jira: JiraRepository
 
     def matrix_area(

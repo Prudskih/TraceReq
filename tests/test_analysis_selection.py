@@ -1,0 +1,116 @@
+"""Ограничения выборки, приоритет связей и честный охват анализа."""
+
+import json
+from dataclasses import asdict, replace
+
+import pytest
+
+from tracereq.application.analysis_context import AnalysisContextPolicy, AnalysisContextSelector
+from tracereq.domain.analysis import (
+    AnalysisInput,
+    AnalysisReport,
+    AnalysisSource,
+    AnalysisStatus,
+    AnalysisUnavailable,
+    CriterionAssessment,
+    QualityCriterion,
+    RequirementFacts,
+    apply_formal_facts,
+)
+from tracereq.domain.errors import InvalidInput
+
+TARGET = AnalysisSource(1, 1, 10, 'Экспорт отчёта', 'CSV UTF-8')
+
+
+def source(id, title='Экспорт отчёта', description='CSV UTF-8'):
+    return AnalysisSource(1, id, id * 10, title, description)
+
+
+def test_explicit_links_rank_before_word_matches_and_unrelated_text_is_excluded():
+    candidates = [
+        source(2),
+        source(3, 'Резервирование', 'Архив'),
+        source(4, 'Доставка', 'Курьер'),
+        source(5),
+    ]
+    context, scope = AnalysisContextSelector(AnalysisContextPolicy(2)).select(
+        TARGET, iter(candidates), frozenset({3})
+    )
+    assert [item.requirement_id for item in context] == [3, 2]
+    assert (scope.eligible_count, scope.matching_count, scope.selected_count) == (4, 3, 2)
+    assert scope.is_complete is False
+
+
+def test_equal_rank_is_deterministic_regardless_of_database_order():
+    selector = AnalysisContextSelector(AnalysisContextPolicy(2))
+    candidates = [source(4), source(2), source(3)]
+    assert selector.select(TARGET, candidates) == selector.select(TARGET, reversed(candidates))
+    assert [s.requirement_id for s in selector.select(TARGET, candidates)[0]] == [2, 3]
+
+
+def test_utf8_source_budget_keeps_whole_sources_and_never_truncates_quotes():
+    related = source(2, description='CSV ' + 'Ё' * 500)
+    size = sum(
+        len(json.dumps(asdict(item), ensure_ascii=False).encode('utf-8'))
+        for item in (TARGET, related)
+    )
+    selector = AnalysisContextSelector(AnalysisContextPolicy(max_source_bytes=size))
+    context, scope = selector.select(TARGET, [related])
+    assert context == (related,) and scope.is_complete
+    context, scope = AnalysisContextSelector(
+        AnalysisContextPolicy(max_source_bytes=size - 1)
+    ).select(TARGET, [related])
+    assert context == () and not scope.is_complete
+
+
+def test_huge_target_is_rejected_without_reading_candidates():
+    def candidates():
+        pytest.fail('Oversized target must fail before scanning the project')
+        yield source(2)
+
+    with pytest.raises(AnalysisUnavailable):
+        AnalysisContextSelector(AnalysisContextPolicy(max_source_bytes=10)).select(
+            TARGET, candidates()
+        )
+
+
+def test_stopwords_and_target_itself_do_not_create_false_context():
+    context, scope = AnalysisContextSelector(AnalysisContextPolicy()).select(
+        replace(TARGET, title='Система должна быть', description=''),
+        [TARGET, source(2, 'Система должна быть', '')],
+    )
+    assert not context
+    assert scope.eligible_count == 1 and scope.matching_count == 0
+
+
+def test_foreign_candidate_fails_even_if_it_has_no_matching_words():
+    with pytest.raises(InvalidInput):
+        AnalysisContextSelector(AnalysisContextPolicy()).select(
+            TARGET, [replace(source(2, 'Доставка', 'Курьер'), project_id=2)]
+        )
+
+
+def test_partial_context_cannot_prove_modifiability_of_the_whole_project():
+    context, scope = AnalysisContextSelector(AnalysisContextPolicy(1)).select(
+        TARGET, [source(2), source(3)]
+    )
+    request = AnalysisInput(TARGET, context, RequirementFacts(True, True, True, False), scope)
+    report = AnalysisReport(
+        tuple(
+            CriterionAssessment(key, AnalysisStatus.NO_PROBLEM, 'Всё проверено')
+            for key in QualityCriterion
+        )
+    )
+    result = apply_formal_facts(request, report)
+    item = next(a for a in result.assessments if a.criterion == QualityCriterion.MODIFIABILITY)
+    assert item.status == AnalysisStatus.INSUFFICIENT_DATA
+    assert result.context_scope == scope
+
+
+def test_streaming_candidates_are_bounded_by_count_and_report_total_scope():
+    context, scope = AnalysisContextSelector(AnalysisContextPolicy(3)).select(
+        TARGET, (source(id) for id in range(2, 10002))
+    )
+    assert [s.requirement_id for s in context] == [2, 3, 4]
+    assert scope.eligible_count == 10000
+    assert scope.selected_count == 3

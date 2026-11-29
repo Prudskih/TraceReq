@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "tracereq"
 version = "0.2.0"
 description = "Project requirements and traceability management"
-readme = "README.md"
+readme = {text = "Project requirements and traceability management", content-type = "text/plain"}
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115,<1.0",

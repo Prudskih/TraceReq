@@ -16,6 +16,27 @@
   <p id="settingsSaved" role="status" hidden>Изменения сохранены</p>
 </section>
 {% if principal.session.is_system_admin %}
+<section class="trq-setting-section" id="openCodeSettings">
+  <h2>Анализ ИИ через OpenCode</h2>
+  <p id="openCodeConnectionStatus" role="status">{% if opencode_configured %}Адрес OpenCode задан. Проверьте подключение к серверу.{% else %}Сервер OpenCode не настроен. Укажите <code>OPENCODE_BASE_URL</code> в серверном <code>.env</code>.{% endif %}</p>
+  <button id="checkOpenCodeConnection" class="btn btn-secondary" type="button">Проверить подключение</button>
+  <details{% if not opencode_configured %} open{% endif %}>
+    <summary>Как подключить OpenCode</summary>
+    <ol>
+      <li>В OpenCode V2 подключите OpenAI через <strong>Sign in with ChatGPT</strong> и запустите сервер OpenCode.</li>
+      <li>Укажите адрес сервера в <code>OPENCODE_BASE_URL</code> в серверном <code>.env</code>. Для <code>opencode serve</code> задайте одинаковый <code>OPENCODE_PASSWORD</code> в OpenCode и TraceReq. Если ваш шлюз использует Bearer-токен, задайте <code>OPENCODE_TOKEN</code>. Перезапустите TraceReq.</li>
+      <li>Проверьте подключение, выберите доступную модель OpenAI, включите анализ в проекте и сохраните настройки.</li>
+    </ol>
+    <p><a href="https://opencode.ai/docs/providers/#chatgpt">Инструкция по входу в OpenCode</a></p>
+  </details>
+  <p>Каждый анализ включает отдельную проверку и расходует лимит подключённой подписки. Результаты запусков не сохраняются в TraceReq.</p>
+  <form id="analysisSettingsForm">
+    <div class="field"><label><input id="analysisEnabled" type="checkbox"> Включить ручной анализ в проекте</label></div>
+    <div class="field"><label for="analysisModel">Модель OpenAI в OpenCode</label><input id="analysisModel" required maxlength="100" pattern="[a-zA-Z0-9][a-zA-Z0-9._\x2D]*"></div>
+    <p id="analysisSettingsStatus" role="status">Загрузка настроек…</p>
+    <button id="analysisSettingsSave" class="btn btn-primary" type="submit" disabled>Сохранить настройки ИИ</button>
+  </form>
+</section>
 <section class="trq-setting-section" id="jiraSettings">
   <h2>Jira Cloud</h2>
   <p id="jiraConnectionStatus" role="status">Загрузка подключения…</p>
@@ -28,4 +49,4 @@
 </section>
 {% endif %}
 {% endblock %}
-{% block scripts %}<script>window.SETTINGS_PROJECT_ID = {{ project.id }};</script><script src="{{ static_url(request, 'js/project-settings.js') }}"></script>{% if principal.session.is_system_admin %}<script src="{{ static_url(request, 'js/jira-settings.js') }}"></script>{% endif %}{% endblock %}
+{% block scripts %}<script>window.SETTINGS_PROJECT_ID = {{ project.id }};</script><script src="{{ static_url(request, 'js/project-settings.js') }}"></script>{% if principal.session.is_system_admin %}<script src="{{ static_url(request, 'js/jira-settings.js') }}"></script><script src="{{ static_url(request, 'js/analysis-settings.js') }}"></script>{% endif %}{% endblock %}

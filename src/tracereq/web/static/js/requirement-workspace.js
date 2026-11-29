@@ -62,6 +62,7 @@ window.RequirementWorkspace = (() => {
     async function close() {
         if (!await canLeave()) return;
         if (full) { window.location.assign(`/project/${window.CURRENT_PROJECT_ID}`); return; }
+        current?.analysisDispose?.();
         current = null; form = null; linkForm = null; trail = []; root().replaceChildren(); root().hidden = true;
         if (typeof selectedRequirementId !== 'undefined') selectedRequirementId = null;
         document.getElementById('requirementLayout').classList.remove('has-requirement');
@@ -118,6 +119,7 @@ window.RequirementWorkspace = (() => {
     async function open(id, options = {}) {
         const previous = current;
         if (!options.skipGuard && !await canLeave()) return false;
+        previous?.analysisDispose?.();
         if (!full && typeof saveRequirementListState === 'function') saveRequirementListState();
         if (previous?.id === id) options = {version:previous.version?.value, revision:previous.revision?.id, tab:previous.tab, ...options};
         if (previous?.id !== id && !options.keepTrail) trail = [];
@@ -133,7 +135,7 @@ window.RequirementWorkspace = (() => {
             const label = node('label', 'Версия требования', ctx.selectors, 'field'); ctx.version = node('select', undefined, label);
             if (req.active_revision_id) ctx.version.add(new Option('Действующая редакция', 'active'));
             proposals.forEach(p => ctx.version.add(new Option(`Предложение #${p.id} · ${p.creator_name} · ${date(p.created_at)} · ${states[p.review_state] || p.review_state}`, p.id)));
-            const initial = options.version ?? (req.active_revision_id ? 'active' : String(req.primary_proposal_id || proposals[0]?.id));
+            const initial = options.version ?? RequirementVersions.initialVersion(req, proposals, revisions, options.revision);
             if ([...ctx.version.options].some(option => option.value === String(initial))) ctx.version.value = String(initial);
             const revisionLabel = node('label', 'Редакция', ctx.selectors, 'field'); ctx.revisionSelect = node('select', undefined, revisionLabel);
             ctx.version.onchange = async () => {
@@ -175,6 +177,7 @@ window.RequirementWorkspace = (() => {
         if (ctx !== current) return;
         const revision = ctx.revisions.find(item => item.id === revisionId);
         if (!revision) return;
+        ctx.analysisDispose?.();
         ctx.versionValue = ctx.version.value;
         ctx.revision = revision; ctx.proposal = ctx.proposals.find(item => item.id === revision.proposal_id);
         ctx.readyTabs.clear(); ++ctx.generation; ctx.viewer.replaceChildren();
@@ -184,6 +187,13 @@ window.RequirementWorkspace = (() => {
         if (/^#[0-9a-f]{6}$/i.test(type?.color || '')) badge.style.setProperty('--type-color', type.color);
         badge.title = content.requirement_type;
         node('h3', content.title, ctx.viewer, 'trq-card-title');
+        if ((window.CURRENT_PROJECT_PERMISSIONS || []).includes('analyze_requirement')) {
+            const analysis = node('section', undefined, ctx.viewer, 'trq-analysis');
+            const disposeQuality = RequirementAnalysis.mount(analysis, ctx.id, revision.id);
+            const changeHost = node('section', undefined, analysis);
+            const disposeChanges = RequirementChangeAnalysis.mount(changeHost, ctx.req, revision.id);
+            ctx.analysisDispose = () => { disposeChanges(); disposeQuality(); };
+        }
         const isActive = revision.id === ctx.req.active_revision_id;
         node('p', isActive ? 'Действующая редакция' : 'Предлагаемая редакция — ещё не действует', ctx.viewer, isActive ? 'trq-revision-active' : 'trq-revision-proposed');
         node('p', `Статус: ${content.status}`, ctx.viewer, 'trq-card-status');
