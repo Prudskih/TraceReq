@@ -55,9 +55,14 @@ class ProjectService:
     def delete(self, project_id: int) -> None:
         self._access.require(project_id, Permission.DELETE_PROJECT)
         self.get(project_id)
-        ids = [item.id for item in self._uow.requirements.list(project_id)]
-        for requirement_id in sorted(ids):
-            self._uow.requirements.lock(project_id, requirement_id)
+        ids = []
+        for requirement_id in self._uow.requirements.ids_for_project(project_id):
+            try:
+                self._uow.requirements.lock(project_id, requirement_id, include_archived=True)
+            except NotFound:
+                # An expired archive may have been removed since the ID lookup.
+                continue
+            ids.append(requirement_id)
         self._uow.links.delete_for_requirements(ids)
         self._uow.history.delete_for_requirements(ids)
         self._uow.jira.delete_for_project(project_id)

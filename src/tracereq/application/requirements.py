@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import Sequence
+from datetime import UTC, datetime
 
 from tracereq.application.authorization import AuthorizationService
 from tracereq.application.commands import (
@@ -11,6 +12,7 @@ from tracereq.application.commands import (
 )
 from tracereq.application.ports import UnitOfWork
 from tracereq.application.publication import require_current_base
+from tracereq.application.requirement_archive import stage_requirement_deletion
 from tracereq.application.requirement_content import build_content, projection
 from tracereq.domain.access import Permission
 from tracereq.domain.changes import permits_direct_confirmation
@@ -348,15 +350,68 @@ class RequirementService:
     def creation_roles(self, project_id: int) -> list[str]:
         return self._access.creation_roles(project_id)
 
+    def archive_page(
+        self, project_id: int, limit: int, offset: int
+    ) -> tuple[list[Requirement], int]:
+        self._access.require(project_id, Permission.VIEW_PROJECT)
+        return self._uow.requirements.page(project_id, limit, offset, {}, '', archived=True)
+
+    def can_restore(self, requirement: Requirement) -> bool:
+        return self._access.is_system_admin or requirement.author_user_id == self._actor.id
+
+    def _lock_for_archive(self, project_id: int, requirement_id: int) -> Requirement:
+        self._uow.requirements.lock(project_id, requirement_id, include_archived=True)
+        requirement = self._uow.requirements.get(project_id, requirement_id, include_archived=True)
+        assert requirement is not None
+        return requirement
+
+    def archive(self, project_id: int, requirement_id: int) -> Requirement:
+        self._access.require(project_id, Permission.ARCHIVE_REQUIREMENT)
+        requirement = self._lock_for_archive(project_id, requirement_id)
+        if requirement.archived_at is not None:
+            return requirement
+        archived_at = datetime.now(UTC).replace(tzinfo=None)
+        return self._change_archive(project_id, requirement, archived_at)
+
+    def restore(self, project_id: int, requirement_id: int) -> Requirement:
+        self._access.require(project_id, Permission.VIEW_PROJECT)
+        requirement = self._lock_for_archive(project_id, requirement_id)
+        if not self.can_restore(requirement):
+            raise Forbidden('Восстановить требование может его автор или системный администратор')
+        if requirement.archived_at is None:
+            return requirement
+        return self._change_archive(project_id, requirement, None)
+
+    def _change_archive(
+        self, project_id: int, requirement: Requirement, archived_at: datetime | None
+    ) -> Requirement:
+        result = self._uow.requirements.update(
+            project_id,
+            requirement.id,
+            {
+                'archived_at': archived_at,
+                'archived_by_user_id': self._actor.id if archived_at is not None else None,
+            },
+        )
+        self._uow.history.add(
+            requirement.id,
+            'ARCHIVE' if archived_at is not None else 'RESTORE',
+            {
+                'archived_at': requirement.archived_at.isoformat()
+                if requirement.archived_at
+                else None
+            },
+            {'archived_at': archived_at.isoformat() if archived_at else None},
+            self._actor.username,
+            self._actor.id,
+        )
+        self._uow.commit()
+        return result
+
     def delete(self, project_id: int, requirement_id: int) -> None:
         self._access.require(project_id, Permission.DELETE_REQUIREMENT)
-        self._uow.requirements.lock(project_id, requirement_id)
-        self.get(project_id, requirement_id)
-        self._uow.links.delete_for_requirements([requirement_id])
-        self._uow.history.delete_for_requirements([requirement_id])
-        self._uow.requirements.delete(requirement_id)
-        # Existing schema requires a live parent for every history record.
-        # A durable deletion audit needs a separate schema decision.
+        self._uow.requirements.lock(project_id, requirement_id, include_archived=True)
+        stage_requirement_deletion(self._uow, requirement_id)
         self._uow.commit()
         logger.info('Deleted requirement %s; actor_id=%s', requirement_id, self._actor.id)
 

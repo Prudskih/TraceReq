@@ -11,6 +11,7 @@ from tracereq.application.analysis_context import AnalysisContextPolicy
 from tracereq.application.authorization import AuthorizationService
 from tracereq.application.change_analysis import ChangeAnalysisService
 from tracereq.application.change_analysis_jira import JiraChangeContextReader
+from tracereq.application.git_analysis import GitAnalysisContext
 from tracereq.application.jira import JiraService
 from tracereq.domain.access import Permission
 from tracereq.domain.analysis import (
@@ -20,6 +21,7 @@ from tracereq.domain.analysis import (
     AnalysisUnavailable,
 )
 from tracereq.domain.change_analysis import ChangeAnalysisInput, ChangeAnalysisReport
+from tracereq.domain.errors import InvalidInput
 from tracereq.infrastructure.opencode_prompt import OpenCodeRequestBudget
 from tracereq.infrastructure.persistence.analysis import SqlAlchemyAnalysisContextReader
 from tracereq.infrastructure.persistence.uow import SqlAlchemyUnitOfWork
@@ -34,6 +36,25 @@ class AnalysisSettingsInput(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     enabled: bool
     model: str = Field(min_length=1, max_length=100, pattern=r'^[a-zA-Z0-9][a-zA-Z0-9._-]*$')
+
+
+class GitBranchSelection(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    repository_id: int = Field(gt=0)
+    branch: str | None = Field(default=None, min_length=1, max_length=255)
+
+
+class AnalysisRunInput(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    git_branches: list[GitBranchSelection] | None = None
+
+    def branches(self) -> dict[int, str | None] | None:
+        if self.git_branches is None:
+            return None
+        branches = {selection.repository_id: selection.branch for selection in self.git_branches}
+        if len(branches) != len(self.git_branches):
+            raise InvalidInput('Для каждого репозитория можно выбрать одну ветку.')
+        return branches
 
 
 @router.get('/analysis-settings')
@@ -107,6 +128,13 @@ def _request_budget(request: Request, model: str) -> _Fits:
     return budget.fits
 
 
+def _git_context(request: Request, uow: SqlAlchemyUnitOfWork) -> GitAnalysisContext:
+    state = request.app.state
+    return GitAnalysisContext(
+        uow, state.git_provider, state.git_cipher, state.settings.analysis_git_timeout_seconds
+    )
+
+
 @router.post('/requirements/{requirement_id}/revisions/{revision_id}/analysis')
 async def analyze(
     project_id: int,
@@ -115,17 +143,22 @@ async def analyze(
     request: Request,
     principal: CurrentPrincipal,
     configuration: _Configuration,
+    command: AnalysisRunInput | None = None,
 ) -> AnalysisReport:
     state = request.app.state
+    branches = command.branches() if command is not None else None
 
     def work() -> AnalysisReport:
         with SqlAlchemyUnitOfWork(state.session_factory) as uow:
+            fits = _request_budget(request, configuration.model)
             return AnalysisService(
                 uow,
                 AuthorizationService(uow, principal),
-                _context_reader(request, _request_budget(request, configuration.model)),
+                _context_reader(request, fits),
                 state.analysis_factory(configuration.model),
-            ).analyze(project_id, requirement_id, revision_id)
+                _git_context(request, uow),
+                fits,
+            ).analyze(project_id, requirement_id, revision_id, branches)
 
     return await _execution.run(work, state.settings.analysis_timeout_seconds)
 
@@ -138,8 +171,10 @@ async def analyze_changes(
     request: Request,
     principal: CurrentPrincipal,
     configuration: _Configuration,
+    command: AnalysisRunInput | None = None,
 ) -> ChangeAnalysisReport:
     state = request.app.state
+    branches = command.branches() if command is not None else None
 
     def work() -> ChangeAnalysisReport:
         with SqlAlchemyUnitOfWork(state.session_factory) as uow:
@@ -153,6 +188,7 @@ async def analyze_changes(
                 JiraChangeContextReader(jira, state.settings.analysis_jira_limit),
                 lambda: state.change_analysis_factory(configuration.model),
                 fits,
-            ).analyze(project_id, requirement_id, revision_id)
+                _git_context(request, uow),
+            ).analyze(project_id, requirement_id, revision_id, branches)
 
     return await _execution.run(work, state.settings.analysis_timeout_seconds)

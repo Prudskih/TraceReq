@@ -58,5 +58,10 @@ class LinkService:
         if project_id is None:
             raise NotFound('Link not found')
         self._access.require(project_id, Permission.MANAGE_LINKS)
+        link = self._uow.links.get(link_id)
+        if link is None:
+            raise NotFound('Link not found')
+        for requirement_id in sorted((link.source_requirement_id, link.target_requirement_id)):
+            self._uow.requirements.lock(project_id, requirement_id, touch_updated_at=False)
         self._uow.links.delete(link_id)
         self._uow.commit()

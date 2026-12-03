@@ -157,6 +157,7 @@ class SqlAlchemyAnalysisContextReader:
             .where(
                 RequirementRow.project_id == project_id,
                 RequirementRow.id == requirement_id,
+                RequirementRow.archived_at.is_(None),
                 RequirementRevisionRow.id == revision_id,
             )
         )
@@ -176,6 +177,8 @@ class SqlAlchemyAnalysisContextReader:
             .where(
                 source_req.project_id == project_id,
                 target_req.project_id == project_id,
+                source_req.archived_at.is_(None),
+                target_req.archived_at.is_(None),
                 or_(
                     LinkRow.source_requirement_id == requirement_id,
                     LinkRow.target_requirement_id == requirement_id,

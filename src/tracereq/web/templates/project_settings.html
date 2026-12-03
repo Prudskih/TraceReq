@@ -38,6 +38,21 @@
     <button id="analysisSettingsSave" class="btn btn-primary" type="submit" disabled>Сохранить настройки ИИ</button>
   </form>
 </section>
+<section class="trq-setting-section" id="gitSettings">
+  <h2>Репозитории Git</h2>
+  <ul id="gitSettingsList"></ul>
+  <form id="gitSettingsForm" autocomplete="off">
+    <div class="field"><label for="gitName">Название</label><input id="gitName" required maxlength="120"></div>
+    <div class="field"><label for="gitUrl">HTTPS-адрес для клонирования</label><input id="gitUrl" type="url" required maxlength="500"></div>
+    <div class="field"><label><input id="gitUseToken" type="checkbox" aria-controls="gitCredentials"> Использовать токен доступа</label></div>
+    <div id="gitCredentials" hidden>
+      <div class="field"><label for="gitUsername">Имя пользователя Git</label><input id="gitUsername" maxlength="200" placeholder="oauth2" disabled></div>
+      <div class="field"><label for="gitToken">Токен с правом чтения</label><input id="gitToken" type="password" autocomplete="new-password" maxlength="4096" disabled></div>
+    </div>
+    <div class="trq-form-actions"><button id="gitSave" class="btn btn-primary" type="submit" disabled>Добавить репозиторий</button><button id="gitCancel" class="btn btn-secondary" type="button" hidden>Отмена</button></div>
+  </form>
+  <p id="gitSettingsStatus" role="status">Загрузка подключений…</p>
+</section>
 <section class="trq-setting-section" id="jiraSettings">
   <h2>Jira Cloud</h2>
   <p id="jiraConnectionStatus" role="status">Загрузка подключения…</p>
@@ -50,4 +65,4 @@
 </section>
 {% endif %}
 {% endblock %}
-{% block scripts %}<script>window.SETTINGS_PROJECT_ID = {{ project.id }};</script><script src="{{ static_url(request, 'js/project-settings.js') }}"></script>{% if principal.session.is_system_admin %}<script src="{{ static_url(request, 'js/jira-settings.js') }}"></script><script src="{{ static_url(request, 'js/analysis-settings.js') }}"></script>{% endif %}{% endblock %}
+{% block scripts %}<script>window.SETTINGS_PROJECT_ID = {{ project.id }};</script><script src="{{ static_url(request, 'js/project-settings.js') }}"></script>{% if principal.session.is_system_admin %}<script src="{{ static_url(request, 'js/jira-settings.js') }}"></script><script src="{{ static_url(request, 'js/analysis-settings.js') }}"></script><script src="{{ static_url(request, 'js/git-settings.js') }}"></script>{% endif %}{% endblock %}

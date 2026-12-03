@@ -1,5 +1,7 @@
-from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse
+from typing import Annotated
+
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from tracereq.application.authorization import AuthorizationService
 from tracereq.domain.access import Permission
@@ -79,6 +81,34 @@ def full_graph_page(
             'principal': principal,
             **project_navigation(project_id, access),
             'current_view': 'mindmap',
+        },
+    )
+
+
+@router.get('/project/{project_id}/archive', response_class=HTMLResponse)
+def project_archive(
+    project_id: int,
+    request: Request,
+    service: Projects,
+    requirements: Requirements,
+    principal: CurrentPrincipal,
+    access: Authorization,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> Response:
+    page_size = 50
+    items, total = requirements.archive_page(project_id, page_size, offset)
+    if offset and not items:
+        return RedirectResponse(request.url.replace_query_params(offset=0))
+    return request.app.state.templates.TemplateResponse(
+        request=request,
+        name='requirement_archive.html',
+        context={
+            'project': service.get(project_id),
+            'principal': principal,
+            **project_navigation(project_id, access),
+            'items': [(item, requirements.can_restore(item)) for item in items],
+            'previous_offset': max(0, offset - page_size) if offset > 0 else None,
+            'next_offset': offset + page_size if offset + page_size < total else None,
         },
     )
 

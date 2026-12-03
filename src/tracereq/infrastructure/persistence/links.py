@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 
 from sqlalchemy import delete, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from tracereq.domain.catalogs import CatalogEntry
 from tracereq.domain.entities import Link
@@ -21,11 +21,17 @@ class SqlAlchemyLinkRepository:
     def list_for_requirements(self, requirement_ids: Sequence[int]) -> list[Link]:
         if not requirement_ids:
             return []
+        source = aliased(RequirementRow)
+        target = aliased(RequirementRow)
         return [
             link_entity(row)
             for row in self._session.scalars(
                 select(LinkRow)
+                .join(source, source.id == LinkRow.source_requirement_id)
+                .join(target, target.id == LinkRow.target_requirement_id)
                 .where(
+                    source.archived_at.is_(None),
+                    target.archived_at.is_(None),
                     or_(
                         LinkRow.source_requirement_id.in_(requirement_ids),
                         LinkRow.target_requirement_id.in_(requirement_ids),
@@ -43,7 +49,9 @@ class SqlAlchemyLinkRepository:
         )
 
     def list_for_project(self, project_id: int) -> list[Link]:
-        ids = select(RequirementRow.id).where(RequirementRow.project_id == project_id)
+        ids = select(RequirementRow.id).where(
+            RequirementRow.project_id == project_id, RequirementRow.archived_at.is_(None)
+        )
         rows = self._session.scalars(
             select(LinkRow)
             .where(

@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
 
+from anyio import create_task_group
 from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -17,10 +18,13 @@ from tracereq.application.analysis_pipeline import (
 )
 from tracereq.application.analysis_ports import RequirementAnalyzer
 from tracereq.application.change_analysis_ports import ChangeAnalyzer
+from tracereq.application.git_ports import GitProvider
 from tracereq.application.jira_ports import JiraProvider
 from tracereq.application.ports import ReportExporter
 from tracereq.domain.analysis import DEFAULT_ANALYSIS_MODEL, AnalysisUnavailable
+from tracereq.domain.git import GitUnavailable
 from tracereq.infrastructure.documents.xlsx import XlsxExporter
+from tracereq.infrastructure.git import GitCliProvider
 from tracereq.infrastructure.jira import AtlassianJiraProvider, FernetSecretCipher
 from tracereq.infrastructure.keycloak import KeycloakIdentityProvider
 from tracereq.infrastructure.opencode_analysis import (
@@ -29,7 +33,9 @@ from tracereq.infrastructure.opencode_analysis import (
 )
 from tracereq.infrastructure.opencode_changes import OpenCodeChangeAnalyzer
 from tracereq.infrastructure.opencode_transport import OpenCodeTextGenerator
+from tracereq.infrastructure.persistence.archive_cleanup import clean_expired_archives
 from tracereq.infrastructure.persistence.database import create_database_engine
+from tracereq.infrastructure.secrets import FernetIntegrationCipher
 from tracereq.settings import Settings
 from tracereq.web.dependencies import get_principal
 from tracereq.web.errors import register_error_handlers
@@ -43,6 +49,7 @@ from tracereq.web.routers import (
     changes,
     comments,
     documents,
+    git,
     jira,
     links,
     pages,
@@ -58,6 +65,7 @@ def create_app(
     report_exporter: ReportExporter | None = None,
     identity_provider: IdentityProvider | None = None,
     jira_provider: JiraProvider | None = None,
+    git_provider: GitProvider | None = None,
     analysis_factory: Callable[[str], RequirementAnalyzer] | None = None,
     change_analysis_factory: Callable[[str], ChangeAnalyzer] | None = None,
 ) -> FastAPI:
@@ -66,9 +74,15 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_database_engine(config)
-        app.state.session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+        session_factory = sessionmaker(bind=engine, expire_on_commit=False)
+        app.state.session_factory = session_factory
         try:
-            yield
+            async with create_task_group() as tasks:
+                tasks.start_soon(clean_expired_archives, session_factory, engine.url)
+                try:
+                    yield
+                finally:
+                    tasks.cancel_scope.cancel()
         finally:
             engine.dispose()
 
@@ -112,6 +126,10 @@ def create_app(
         jira_provider if jira_provider is not None else AtlassianJiraProvider(config)
     )
     app.state.jira_cipher = FernetSecretCipher(config.jira_token_key.get_secret_value())
+    app.state.git_provider = git_provider if git_provider is not None else GitCliProvider()
+    app.state.git_cipher = FernetIntegrationCipher(
+        config.git_token_key.get_secret_value(), 'GIT_TOKEN_KEY', 'Git', GitUnavailable
+    )
     app.state.identity_provider = identity_provider or KeycloakIdentityProvider(config)
     app.add_middleware(
         SessionMiddleware,
@@ -164,6 +182,7 @@ def create_app(
         approvals.batch_router,
         changes.router,
         jira.router,
+        git.router,
         analysis.router,
     ):
         api.include_router(router)

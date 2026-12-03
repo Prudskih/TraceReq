@@ -11,6 +11,7 @@ from tracereq.domain.analysis import (
     validate_analysis_quotes,
 )
 from tracereq.domain.errors import InvalidInput
+from tracereq.domain.git import CodeFragment, CodeRisk, GitAnalysisScope, validate_code_risks
 
 
 class ChangedField(StrEnum):
@@ -65,6 +66,7 @@ class ChangeAnalysisInput:
     context: tuple[AnalysisSource, ...]
     context_scope: AnalysisContextScope
     jira: ChangeJiraContext = ChangeJiraContext()
+    code: tuple[CodeFragment, ...] = ()
 
     @property
     def changed_fields(self) -> tuple[ChangedField, ...]:
@@ -122,6 +124,8 @@ class ChangeAnalysisReport:
     baseline_revision_id: int | None = None
     proposed_revision_id: int | None = None
     jira: ChangeJiraContext = ChangeJiraContext()
+    code_risks: tuple[CodeRisk, ...] = ()
+    git: GitAnalysisScope | None = None
 
 
 def validate_change_input(request: ChangeAnalysisInput) -> None:
@@ -139,6 +143,7 @@ def validate_change_input(request: ChangeAnalysisInput) -> None:
 
 
 def validate_change_report(request: ChangeAnalysisInput, report: ChangeAnalysisReport) -> None:
+    validate_code_risks(request.code, report.code_risks)
     if not report.summary.strip() or any(not text.strip() for text in report.recommendations):
         raise InvalidInput('Отчёт должен содержать объяснение')
     fields = [item.field for item in report.changes]
@@ -190,7 +195,8 @@ def validate_change_report(request: ChangeAnalysisInput, report: ChangeAnalysisR
             ):
                 raise InvalidInput('Цитата Jira отсутствует в разрешённых данных задачи')
     if not request.changed_fields and (
-        any(i.status == AnalysisStatus.POTENTIAL_PROBLEM for i in report.requirement_impacts)
+        report.code_risks
+        or any(i.status == AnalysisStatus.POTENTIAL_PROBLEM for i in report.requirement_impacts)
         or any(i.status == AnalysisStatus.POTENTIAL_PROBLEM for i in report.jira_impacts)
     ):
         raise InvalidInput('Нет изменений, которыми можно обосновать влияние')

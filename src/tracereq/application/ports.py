@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
 from tracereq.application.analysis_ports import AnalysisSettingsRepository
+from tracereq.application.git_ports import GitRepositoryStore
 from tracereq.application.jira_ports import JiraRepository
 from tracereq.domain.access import Membership, ProjectMember, ProjectRole
 from tracereq.domain.approvals import (
@@ -66,9 +68,23 @@ class RequirementRepository(Protocol):
         limit: int | None = None,
         search: str = '',
     ) -> list[GraphNode]: ...
-    def lock(self, project_id: int, requirement_id: int) -> None: ...
+    def lock(
+        self,
+        project_id: int,
+        requirement_id: int,
+        *,
+        include_archived: bool = False,
+        touch_updated_at: bool = True,
+    ) -> None: ...
     def page(
-        self, project_id: int, limit: int, offset: int, filters: dict[str, int], search: str
+        self,
+        project_id: int,
+        limit: int,
+        offset: int,
+        filters: dict[str, int],
+        search: str,
+        *,
+        archived: bool = False,
     ) -> tuple[list[Requirement], int]: ...
     def type_counts(
         self, project_id: int, filters: dict[str, int], search: str
@@ -76,7 +92,12 @@ class RequirementRepository(Protocol):
     def pending_ids(
         self, project_id: int, user_id: int, requirement_ids: Sequence[int]
     ) -> set[int]: ...
-    def get(self, project_id: int, requirement_id: int) -> Requirement | None: ...
+    def get(
+        self, project_id: int, requirement_id: int, *, include_archived: bool = False
+    ) -> Requirement | None: ...
+    def ids_for_project(self, project_id: int) -> list[int]: ...
+    def expired_archive_ids(self, cutoff: datetime, limit: int) -> list[int]: ...
+    def lock_expired_archive(self, requirement_id: int, cutoff: datetime) -> bool: ...
     def list(self, project_id: int) -> list[Requirement]: ...
     def add(self, project_id: int, fields: dict[str, Any]) -> Requirement: ...
     def update(
@@ -113,6 +134,7 @@ class HistoryRepository(Protocol):
 
 class UnitOfWork(Protocol):
     analysis_settings: AnalysisSettingsRepository
+    git: GitRepositoryStore
     jira: JiraRepository
 
     def matrix_area(

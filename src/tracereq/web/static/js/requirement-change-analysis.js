@@ -40,20 +40,22 @@ window.RequirementChangeAnalysis = (() => {
             for(const text of report.recommendations)node('li',text,list);
         }
     }
-    function mount(host, requirement, revisionId) {
+    function mount(host, requirement, revisionId, git) {
         if(!requirement.active_revision_id || requirement.active_revision_id===revisionId)return ()=>host.replaceChildren();
         const projectId=window.CURRENT_PROJECT_ID;
         const button=node('button','Сравнить с действующей',host);button.type='button';button.className='btn btn-secondary';
-        node('p','Сравнение изменений и потенциального влияния. В Jira учитываются только ключ, название и статус задач, привязанных к этому требованию. Код не учитывается. Итог формирует ИИ-проверяющий; изменения не применяются автоматически.',host);
+        node('p','Оценка влияния изменений на требования, код выбранных веток и привязанные задачи Jira. Для Jira учитываются ключ, название и статус.',host);
         const status=node('p','',host);status.setAttribute('role','status');const output=node('div',undefined,host);
         let disposed=false,pending=false,controller;
         button.onclick=async()=>{
             if(disposed||pending)return;pending=true;button.disabled=true;output.replaceChildren();status.textContent='Сравнение и проверка…';controller=new AbortController();
             try {
-                const response=await TraceReqAuth.fetch(`/api/projects/${projectId}/requirements/${requirement.id}/revisions/${revisionId}/change-analysis`,{method:'POST',signal:controller.signal});
+                const response=await TraceReqAuth.fetch(`/api/projects/${projectId}/requirements/${requirement.id}/revisions/${revisionId}/change-analysis`,{method:'POST',signal:controller.signal,...git?.requestOptions()});
                 const report=await response.json();if(disposed)return;
                 if(!response.ok)throw new Error(report.error||'Не удалось сравнить редакции.');
-                render(report,output,projectId);status.textContent=report.changes.length?'Проверка завершена.':report.summary;
+                render(report,output,projectId);
+                window.AnalysisGit?.render(report,output);
+                status.textContent=report.changes.length?'Проверка завершена.':report.summary;
             }catch(error){if(!disposed){output.replaceChildren();status.textContent=error.message;}}
             finally{pending=false;if(!disposed)button.disabled=false;}
         };

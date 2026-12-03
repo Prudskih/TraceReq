@@ -81,6 +81,7 @@ def test_basic_member_has_no_management_links(client, login_as, project):
         prefix,
         prefix + '?view=matrix',
         prefix + '?view=mindmap',
+        prefix + '/archive',
     ]
     assert '<strong>Прочий участник команды</strong>' in page.text
     assert client.get(prefix + '/settings').status_code == 403

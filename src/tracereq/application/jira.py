@@ -185,7 +185,8 @@ class JiraService:
         issue = self._provider.issue(self._token(connection), connection.remote.cloud_id, issue_key)
         if issue.project_id != connection.remote.project_id:
             raise InvalidInput('Задача относится к другому проекту Jira.')
-        self._requirement(project_id, requirement_id, Permission.MANAGE_LINKS)
+        self._access.require(project_id, Permission.MANAGE_LINKS)
+        self._uow.requirements.lock(project_id, requirement_id, touch_updated_at=False)
         current = self._uow.jira.connection(project_id, lock=True)
         if current != connection:
             raise Conflict('Подключение Jira изменилось. Повторите добавление.')
@@ -193,6 +194,7 @@ class JiraService:
         self._uow.commit()
 
     def remove(self, project_id: int, requirement_id: int, issue_id: str) -> None:
-        self._requirement(project_id, requirement_id, Permission.MANAGE_LINKS)
+        self._access.require(project_id, Permission.MANAGE_LINKS)
+        self._uow.requirements.lock(project_id, requirement_id, touch_updated_at=False)
         self._uow.jira.delete_binding(requirement_id, issue_id)
         self._uow.commit()

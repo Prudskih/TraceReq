@@ -39,7 +39,7 @@ def matrix_area(
                 CatalogEntryRow.color,
             )
             .outerjoin(CatalogEntryRow, CatalogEntryRow.id == RequirementRow.requirement_type_id)
-            .where(RequirementRow.project_id == project_id)
+            .where(RequirementRow.project_id == project_id, RequirementRow.archived_at.is_(None))
         )
         order = (
             [RequirementRow.requirement_type_id, RequirementRow.id]
@@ -69,14 +69,7 @@ def matrix_area(
 
         rows, row_total = axes(row_type_id, row_offset)
         columns, column_total = axes(column_type_id, column_offset)
-        total = (
-            session.scalar(
-                select(func.count())
-                .select_from(RequirementRow)
-                .where(RequirementRow.project_id == project_id)
-            )
-            or 0
-        )
+        total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
         cells: dict[int, dict[int, str]] = {}
         links = {}
         if rows and columns:
@@ -127,11 +120,14 @@ def matrix_area(
 @contextmanager
 def matrix_snapshot(factory: sessionmaker[Session], project_id: int) -> Iterator[MatrixSnapshot]:
     with read_session(factory) as session:
+        active = select(RequirementRow.id).where(
+            RequirementRow.project_id == project_id, RequirementRow.archived_at.is_(None)
+        )
         axes = tuple(
             MatrixAxis(row.id, row.title)
             for row in session.execute(
                 select(RequirementRow.id, RequirementRow.title)
-                .where(RequirementRow.project_id == project_id)
+                .where(RequirementRow.project_id == project_id, RequirementRow.archived_at.is_(None))
                 .order_by(RequirementRow.id)
             )
         )
@@ -140,8 +136,7 @@ def matrix_snapshot(factory: sessionmaker[Session], project_id: int) -> Iterator
                 LinkSlotRow.source_id, LinkSlotRow.target_id, LinkRow.type_label, LinkRow.link_type
             )
             .join(LinkRow, LinkRow.id == LinkSlotRow.link_id)
-            .join(RequirementRow, RequirementRow.id == LinkSlotRow.source_id)
-            .where(RequirementRow.project_id == project_id)
+            .where(LinkSlotRow.source_id.in_(active), LinkSlotRow.target_id.in_(active))
             .order_by(LinkSlotRow.source_id, LinkSlotRow.target_id),
             execution_options={'stream_results': True, 'yield_per': 512},
         )

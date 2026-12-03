@@ -29,7 +29,8 @@ class CommentService:
     def publish(
         self, project_id: int, requirement_id: int, command: PublishComment
     ) -> RequirementComment:
-        self._require(project_id, requirement_id, Permission.COMMENT_REQUIREMENT)
+        self._access.require(project_id, Permission.COMMENT_REQUIREMENT)
+        self._uow.requirements.lock(project_id, requirement_id, touch_updated_at=False)
         comment = self._uow.comments.add(requirement_id, self._access.actor, command.text)
         self._uow.commit()
         return comment

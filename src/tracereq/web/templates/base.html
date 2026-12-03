@@ -32,6 +32,7 @@
         {% if request.url.path == '/project/' ~ project.id %}<div id="requirementTypeNav" class="trq-type-navigation" aria-label="Типы требований" {% if current_view|default('grid') != 'grid' %}hidden{% endif %}></div>{% endif %}
         <a href="/project/{{ project.id }}?view=matrix" {% if current_view|default('') == 'matrix' %}aria-current="page"{% endif %}>Матрица трассировки</a>
         <a href="/project/{{ project.id }}?view=mindmap" {% if current_view|default('') == 'mindmap' %}aria-current="page"{% endif %}>Граф связей</a>
+        <a href="/project/{{ project.id }}/archive" {% if request.url.path.endswith('/archive') %}aria-current="page"{% endif %}>Архив</a>
         {% if 'manage_members' in permissions %}<a href="/project/{{ project.id }}/members" {% if request.url.path.endswith('/members') %}aria-current="page"{% endif %}>Участники</a>{% endif %}
         {% if 'manage_catalogs' in permissions %}<a href="/project/{{ project.id }}/catalogs" {% if request.url.path.endswith('/catalogs') %}aria-current="page"{% endif %}>Справочники</a>{% endif %}
         {% if 'edit_project' in permissions %}<a href="/project/{{ project.id }}/settings" {% if request.url.path.endswith('/settings') %}aria-current="page"{% endif %}>Настройки проекта</a>{% endif %}

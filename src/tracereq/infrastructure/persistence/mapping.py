@@ -40,6 +40,8 @@ def requirement_entity(row: RequirementRow) -> Requirement:
         primary_proposal_id=row.primary_proposal_id,
         active_revision_id=row.active_revision_id,
         has_open_escalation=row.has_open_escalation,
+        archived_at=row.archived_at,
+        archived_by_user_id=row.archived_by_user_id,
     )
 
 

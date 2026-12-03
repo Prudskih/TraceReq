@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     jira_client_id: str = ''
     jira_client_secret: SecretStr = SecretStr('')
     jira_token_key: SecretStr = SecretStr('')
+    git_token_key: SecretStr = SecretStr('')
     opencode_base_url: str = ''
     opencode_token: SecretStr = SecretStr('')
     opencode_password: SecretStr = SecretStr('')
@@ -40,3 +41,4 @@ class Settings(BaseSettings):
     analysis_request_max_bytes: int = Field(default=200_000, gt=0)
     analysis_preliminary_max_bytes: int = Field(default=32_000, gt=0)
     analysis_jira_limit: int = Field(default=20, ge=1, le=100)
+    analysis_git_timeout_seconds: float = Field(default=12, gt=0, le=60)

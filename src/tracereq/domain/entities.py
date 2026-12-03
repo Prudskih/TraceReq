@@ -1,8 +1,10 @@
 """Независимые от ORM снимки сущностей и результаты операций."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
+
+ARCHIVE_RETENTION = timedelta(days=7)
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +37,12 @@ class Requirement:
     primary_proposal_id: int | None = None
     active_revision_id: int | None = None
     has_open_escalation: bool = False
+    archived_at: datetime | None = None
+    archived_by_user_id: int | None = None
+
+    @property
+    def archive_delete_at(self) -> datetime | None:
+        return self.archived_at + ARCHIVE_RETENTION if self.archived_at is not None else None
 
     def snapshot(self) -> dict[str, Any]:
         """Совместимый с существующим JSON-журналом снимок требования."""

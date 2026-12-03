@@ -39,10 +39,10 @@ window.RequirementAnalysis = (() => {
             text.readOnly = true; text.rows = 8; text.value = report.suggested_text;
         }
     }
-    function mount(host, requirementId, revisionId) {
+    function mount(host, requirementId, revisionId, git) {
         const projectId = window.CURRENT_PROJECT_ID;
         const button = node('button', 'Анализировать ИИ', host); button.type = 'button'; button.className = 'btn btn-secondary';
-        node('p', 'Сравнение с действующими редакциями проекта. Код не учитывается. Итог формирует ИИ-проверяющий; решение остаётся за вами. Результат исчезнет при закрытии карточки или смене редакции.', host);
+        node('p', 'Сравнение с действующими редакциями проекта и кодом выбранных веток. Результат исчезнет при закрытии карточки или смене редакции.', host);
         const status = node('p', '', host); status.setAttribute('role', 'status');
         const output = node('div', undefined, host);
         let disposed = false, pending = false, controller;
@@ -51,11 +51,13 @@ window.RequirementAnalysis = (() => {
             pending = true; button.disabled = true; output.replaceChildren();
             status.textContent = 'Анализ и проверка…'; controller = new AbortController();
             try {
-                const response = await TraceReqAuth.fetch(`/api/projects/${projectId}/requirements/${requirementId}/revisions/${revisionId}/analysis`, {method:'POST', signal:controller.signal});
+                const response = await TraceReqAuth.fetch(`/api/projects/${projectId}/requirements/${requirementId}/revisions/${revisionId}/analysis`, {method:'POST', signal:controller.signal, ...git?.requestOptions()});
                 const report = await response.json();
                 if (disposed) return;
                 if (!response.ok) throw new Error(report.error || 'Не удалось выполнить анализ.');
-                render(report, output, projectId); status.textContent = 'Проверка завершена.';
+                render(report, output, projectId);
+                window.AnalysisGit?.render(report, output);
+                status.textContent = 'Проверка завершена.';
             } catch (error) {
                 if (!disposed) { output.replaceChildren(); status.textContent = error.message; }
             } finally {

@@ -1,0 +1,38 @@
+{% extends 'base.html' %}
+{% block title %}Архив требований — TraceReq{% endblock %}
+{% block content %}
+<header class="trq-page-header"><h1>Архив требований</h1></header>
+{% if items %}
+<p>Требования удаляются через неделю после архивации.</p>
+<p id="archiveError" class="error-text" role="alert" hidden></p>
+<table id="requirementArchive" class="trq-table trq-archive-table" data-project-id="{{ project.id }}">
+  <thead>
+    <tr><th scope="col">Требование</th><th scope="col">В архиве с</th><th scope="col">Срок хранения</th><th scope="col">Действия</th></tr>
+  </thead>
+  <tbody>
+    {% for item, can_restore in items %}
+    <tr data-requirement-id="{{ item.id }}">
+      <td><strong>#{{ item.id }}</strong> {{ item.title }}</td>
+      <td><time datetime="{{ item.archived_at.isoformat() }}Z">{{ item.archived_at.strftime('%d.%m.%Y %H:%M UTC') }}</time></td>
+      <td><time datetime="{{ item.archive_delete_at.isoformat() }}Z">{{ item.archive_delete_at.strftime('%d.%m.%Y %H:%M UTC') }}</time></td>
+      <td><div class="trq-row-actions">
+        {% if can_restore %}<button type="button" class="btn btn-secondary" data-archive-action="restore">Восстановить</button>{% endif %}
+        {% if 'delete_requirement' in permissions %}<button type="button" class="btn btn-danger" data-archive-action="delete">Удалить навсегда</button>{% endif %}
+      </div></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% if previous_offset is not none or next_offset is not none %}
+<nav class="trq-form-actions" aria-label="Страницы архива">
+  {% if previous_offset is not none %}<a class="btn btn-secondary" href="?offset={{ previous_offset }}">Назад</a>{% endif %}
+  {% if next_offset is not none %}<a class="btn btn-secondary" href="?offset={{ next_offset }}">Далее</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<p>В архиве пока нет требований.</p>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ static_url(request, 'js/requirement-archive.js') }}"></script>
+{% endblock %}

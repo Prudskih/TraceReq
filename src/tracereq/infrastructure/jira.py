@@ -7,35 +7,17 @@ from urllib.parse import quote, urlencode
 from uuid import UUID
 
 import httpx
-from cryptography.fernet import Fernet, InvalidToken
 
 from tracereq.application.analysis_deadline import remaining_analysis_time
 from tracereq.domain.analysis import AnalysisTimedOut
 from tracereq.domain.jira import JiraIssue, JiraProject, JiraTokens, JiraUnavailable
+from tracereq.infrastructure.secrets import FernetIntegrationCipher
 from tracereq.settings import Settings
 
 
-class FernetSecretCipher:
+class FernetSecretCipher(FernetIntegrationCipher):
     def __init__(self, key: str) -> None:
-        try:
-            self._fernet = Fernet(key.encode()) if key else None
-        except ValueError:
-            raise ValueError('Некорректный JIRA_TOKEN_KEY') from None
-
-    def encrypt(self, value: str) -> str:
-        if self._fernet is None:
-            raise JiraUnavailable('Администратору необходимо настроить JIRA_TOKEN_KEY на сервере.')
-        return self._fernet.encrypt(value.encode()).decode()
-
-    def decrypt(self, value: str) -> str:
-        if self._fernet is None:
-            raise JiraUnavailable('Администратору необходимо настроить JIRA_TOKEN_KEY на сервере.')
-        try:
-            return self._fernet.decrypt(value.encode()).decode()
-        except (InvalidToken, UnicodeError):
-            raise JiraUnavailable(
-                'Не удалось расшифровать подключение Jira. Проверьте ключ сервера.'
-            ) from None
+        super().__init__(key, 'JIRA_TOKEN_KEY', 'Jira', JiraUnavailable)
 
 
 class AtlassianJiraProvider:

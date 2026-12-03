@@ -12,8 +12,10 @@ from tracereq.domain.entities import HistoryEntry, Requirement
 from tracereq.domain.revisions import RequirementProposal, RequirementRevision
 from tracereq.web.dependencies import Requirements
 from tracereq.web.schemas import (
+    ArchivedRequirementOutput,
     HistoryOutput,
     MessageOutput,
+    RequirementArchiveOutput,
     RequirementDetailsOutput,
     RequirementOutput,
 )
@@ -76,6 +78,24 @@ def requirement_summary(
     return service.summary(project_id, filters, search, pending_decision)
 
 
+@router.get('/archive', response_model=list[ArchivedRequirementOutput])
+def list_archived_requirements(
+    project_id: int,
+    service: Requirements,
+    response: Response,
+    limit: Annotated[int, Query(ge=1, le=100)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[ArchivedRequirementOutput]:
+    items, total = service.archive_page(project_id, limit, offset)
+    response.headers['X-Total-Count'] = str(total)
+    return [
+        ArchivedRequirementOutput.model_validate(item).model_copy(
+            update={'can_restore': service.can_restore(item)}
+        )
+        for item in items
+    ]
+
+
 @router.post('', response_model=RequirementOutput, status_code=201)
 def create_requirement(
     project_id: int,
@@ -120,6 +140,16 @@ def delete_requirement(
 ) -> MessageOutput:
     service.delete(project_id, requirement_id)
     return MessageOutput(message='Requirement deleted successfully')
+
+
+@router.post('/{requirement_id}/archive', response_model=RequirementArchiveOutput)
+def archive_requirement(project_id: int, requirement_id: int, service: Requirements) -> Requirement:
+    return service.archive(project_id, requirement_id)
+
+
+@router.post('/{requirement_id}/restore', response_model=RequirementArchiveOutput)
+def restore_requirement(project_id: int, requirement_id: int, service: Requirements) -> Requirement:
+    return service.restore(project_id, requirement_id)
 
 
 @router.get('/{requirement_id}/history', response_model=list[HistoryOutput])

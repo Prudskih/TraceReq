@@ -10,7 +10,11 @@ from tracereq.domain.analysis import (
     AnalysisUnavailable,
 )
 from tracereq.domain.change_analysis import ChangeAnalysisInput, ChangeAnalysisReport
-from tracereq.infrastructure.analysis_format import ANALYSIS_INSTRUCTIONS, ReportPayload
+from tracereq.infrastructure.analysis_format import (
+    ANALYSIS_INSTRUCTIONS,
+    CODE_RISK_INSTRUCTIONS,
+    ReportPayload,
+)
 from tracereq.infrastructure.change_analysis_format import (
     CHANGE_INSTRUCTIONS,
     CHANGE_REVIEW_INSTRUCTIONS,
@@ -48,6 +52,7 @@ def prompt(
         instructions = ANALYSIS_INSTRUCTIONS
         review_instructions = _REVIEW
         schema = _ANALYSIS_SCHEMA
+    instructions += CODE_RISK_INSTRUCTIONS
     if candidate is not None:
         instructions += review_instructions
         material['preliminary_report'] = candidate
@@ -66,7 +71,7 @@ def checked_report_data(
     report: AnalysisReport | ChangeAnalysisReport, max_bytes: int
 ) -> dict[str, object]:
     data = asdict(report)
-    for field in ('context_scope', 'baseline_revision_id', 'proposed_revision_id', 'jira'):
+    for field in ('context_scope', 'baseline_revision_id', 'proposed_revision_id', 'jira', 'git'):
         data.pop(field, None)
     embedded = json.dumps(data, ensure_ascii=False)
     # The report is JSON inside the prompt, which is in turn a JSON string.

@@ -27,6 +27,22 @@ class ProjectOutput(OutputModel):
         return format_datetime(value.replace(tzinfo=UTC), usegmt=True) if value else None
 
 
+class RequirementArchiveOutput(OutputModel):
+    id: int
+    title: str
+    archived_at: datetime | None
+    archive_delete_at: datetime | None
+    archived_by_user_id: int | None
+
+    @field_serializer('archived_at', 'archive_delete_at')
+    def serialize_archive_date(self, value: datetime | None) -> datetime | None:
+        return value.replace(tzinfo=UTC) if value is not None else None
+
+
+class ArchivedRequirementOutput(RequirementArchiveOutput):
+    can_restore: bool = False
+
+
 class RequirementOutput(OutputModel):
     id: int
     project_id: int

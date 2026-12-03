@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
 
 from tracereq.application.analysis_pipeline import ReviewedChangeAnalyzer
+from tracereq.domain.git import GitFile, GitSnapshot
 from tracereq.domain.jira import JiraUnavailable
 from tracereq.infrastructure.jira import FernetSecretCipher
 from tracereq.infrastructure.opencode_changes import OpenCodeChangeAnalyzer
@@ -167,6 +168,15 @@ def setup_flow(app, client, login_client):
                 for item in source['jira']['issues']
             ],
             'recommendations': ['Уточните совместимость.'],
+            'code_risks': [
+                {
+                    'kind': 'implementation_conflict',
+                    'explanation': 'Текущий экспорт ограничен CSV.',
+                    'fragment_ids': [source['code'][0]['id']],
+                }
+            ]
+            if source['code']
+            else [],
         }
         return httpx.Response(200, json={'data': {'text': json.dumps(result)}})
 
@@ -234,12 +244,57 @@ def test_end_to_end_comparison_and_jira_allowlist_without_writes(flow):
     verify_flow(flow)
 
 
+def test_change_analysis_uses_git_and_jira_in_the_same_report(flow):
+    repo = flow.client.post(
+        flow.prefix + '/git-settings',
+        json={
+            'name': 'Exporter',
+            'url': 'https://git.example.test/app/export.git',
+        },
+    ).json()
+    reads = []
+
+    def snapshot(repository, token, branch, path_score, timeout):
+        reads.append((repository.id, branch))
+        return GitSnapshot(branch, (GitFile('export_csv.py', 'def csv_only(): pass'),))
+
+    flow.app.state.git_provider = SimpleNamespace(snapshot=snapshot)
+    result = flow.client.post(
+        flow.endpoint,
+        json={
+            'git_branches': [
+                {'repository_id': repo['id'], 'branch': 'release'},
+            ]
+        },
+    )
+    assert result.status_code == 200, result.text
+    assert reads == [(repo['id'], 'release')]
+    assert flow.jira_calls == [('PRIVATE-ACCESS', 'private-cloud', '1')]
+    assert result.json()['git']['status'] == 'used'
+    assert result.json()['code_risks'][0]['explanation'] == 'Текущий экспорт ограничен CSV.'
+    assert 'export_csv.py' not in result.text
+    assert flow.calls[0]['source']['code'] == flow.calls[1]['source']['code']
+
+
 def test_identical_revisions_skip_gateway_configuration_and_jira(flow):
     with flow.app.state.session_factory.begin() as session:
         baseline = session.get(RequirementRevisionRow, flow.before_id)
         proposed = session.get(RequirementRevisionRow, flow.after_id)
         proposed.content = dict(baseline.content)
     flow.app.state.change_analysis_factory = flow.default_factory
+    assert (
+        flow.client.post(
+            flow.prefix + '/git-settings',
+            json={
+                'name': 'Exporter',
+                'url': 'https://git.example.test/app/export.git',
+            },
+        ).status_code
+        == 201
+    )
+    flow.app.state.git_provider = SimpleNamespace(
+        snapshot=lambda *args: pytest.fail('Git must be skipped for identical revisions')
+    )
 
     response = flow.client.post(flow.endpoint)
 

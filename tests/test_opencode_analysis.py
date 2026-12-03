@@ -49,6 +49,7 @@ def report(explanation='Нужны уточнения.'):
 
 def response(value=None):
     payload = asdict(value or report())
+    payload.pop('git')
     payload.pop('context_scope')
     return {'data': {'text': json.dumps(payload, ensure_ascii=False)}}
 

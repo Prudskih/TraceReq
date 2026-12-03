@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from tracereq.domain.errors import ApplicationError, InvalidInput
+from tracereq.domain.git import CodeFragment, CodeRisk, GitAnalysisScope, validate_code_risks
 
 DEFAULT_ANALYSIS_MODEL = 'gpt-6.2-sol'
 
@@ -106,6 +107,7 @@ class AnalysisInput:
     context: tuple[AnalysisSource, ...]
     facts: RequirementFacts
     context_scope: AnalysisContextScope | None = None
+    code: tuple[CodeFragment, ...] = ()
 
     @property
     def sources(self) -> tuple[AnalysisSource, ...]:
@@ -136,6 +138,8 @@ class AnalysisReport:
     relations: tuple[RelatedFinding, ...] = ()
     suggested_text: str | None = None
     context_scope: AnalysisContextScope | None = None
+    code_risks: tuple[CodeRisk, ...] = ()
+    git: GitAnalysisScope | None = None
 
 
 def validate_analysis_quotes(
@@ -169,6 +173,7 @@ def validate_analysis_quotes(
 
 def validate_analysis_report(request: AnalysisInput, report: AnalysisReport) -> None:
     """Проверить комплектность и источники; семантическая проверка остаётся отдельной."""
+    validate_code_risks(request.code, report.code_risks)
     criteria = [item.criterion for item in report.assessments]
     if len(criteria) != len(QualityCriterion) or set(criteria) != set(QualityCriterion):
         raise InvalidInput('Нужна ровно одна оценка каждого из девяти критериев')

@@ -30,6 +30,7 @@ class Permission(StrEnum):
     ASSIGN_ROLES = 'assign_roles'
     CREATE_REQUIREMENT = 'create_requirement'
     EDIT_REQUIREMENT = 'edit_requirement'
+    ARCHIVE_REQUIREMENT = 'archive_requirement'
     DELETE_REQUIREMENT = 'delete_requirement'
     MANAGE_LINKS = 'manage_links'
     EXPORT_MATRIX = 'export_matrix'
@@ -69,6 +70,7 @@ def permissions_for_roles(roles: frozenset[ProjectRole]) -> frozenset[Permission
             {
                 Permission.CREATE_REQUIREMENT,
                 Permission.EDIT_REQUIREMENT,
+                Permission.ARCHIVE_REQUIREMENT,
                 Permission.REVIEW_REQUIREMENT,
                 Permission.START_APPROVAL,
                 Permission.ESCALATE_REQUIREMENT,

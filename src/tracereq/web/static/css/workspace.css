@@ -40,6 +40,8 @@
 .trq-table td a:hover { text-decoration: underline; }
 .trq-table .trq-role-cell { font-size: 11px; color: #5d788e; }
 .trq-row-actions { display: flex; gap: 7px; flex-wrap: wrap; }
+.trq-archive-table th:first-child { width: 40%; }
+.trq-archive-table th:last-child { width: 26%; }
 .trq-list-status { padding: 17px 10px; font-size: 12px; color: #71889b; }
 .trq-list-status[role=alert], .trq-app .error-text, .trq-session-error { color: #a33f37; }
 .trq-app .project-modal { width: 580px; max-width: 100%; background: #fff; border-radius: 4px; border: 1px solid #bfd0dd; box-shadow: 0 8px 28px #193d5b22; }

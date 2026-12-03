@@ -143,6 +143,7 @@ class CatalogEntryRow(Base):
 
 class RequirementRow(Base):
     __tablename__ = 'requirements'
+    __table_args__ = (Index('ix_requirements_archived_at_id', 'archived_at', 'id'),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     workflow_version: Mapped[int] = mapped_column(
@@ -158,6 +159,7 @@ class RequirementRow(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey('projects.id'), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime)
+    archived_by_user_id: Mapped[int | None] = mapped_column(ForeignKey('users.id'))
     description: Mapped[str | None] = mapped_column(Text)
     # Compatibility columns retain the old SQL enum types. Catalog IDs below are
     # authoritative; custom entries use a fallback only in these legacy columns.
@@ -514,6 +516,19 @@ class JiraOAuthStateRow(Base):
     site_url: Mapped[str] = mapped_column(String(300))
     project_key: Mapped[str] = mapped_column(String(100))
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+
+class GitRepositoryRow(Base):
+    __tablename__ = 'git_repositories'
+    __table_args__ = {'sqlite_autoincrement': True}
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey('projects.id', ondelete='CASCADE'), index=True
+    )
+    name: Mapped[str] = mapped_column(String(120))
+    url: Mapped[str] = mapped_column(String(500))
+    username: Mapped[str] = mapped_column(String(200))
+    encrypted_token: Mapped[str | None] = mapped_column(Text)
 
 
 class JiraBindingRow(Base):

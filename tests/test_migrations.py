@@ -30,7 +30,7 @@ def test_migrated_schema_matches_models_and_can_upgrade_again(migrated_settings)
     engine = create_database_engine(migrated_settings)
     try:
         with engine.connect() as connection:
-            assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '0015'
+            assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '0017'
             assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
     finally:
         engine.dispose()

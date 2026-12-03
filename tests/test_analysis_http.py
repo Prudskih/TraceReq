@@ -52,6 +52,7 @@ def analysis_env(app, client, project, requirement_factory):
         )
         payload = asdict(report)
         payload.pop('context_scope')
+        payload.pop('git')
         return httpx.Response(200, json={'data': {'text': json.dumps(payload)}})
 
     def factory(model):
@@ -89,6 +90,7 @@ def test_only_explicit_post_runs_both_agents_without_saving_results(app, client,
     assert result.status_code == 200, result.text
     assert result.headers['Cache-Control'] == 'no-store'
     assert result.json()['assessments'][0]['explanation'] == 'Проверка 2'
+    assert result.json()['git'] == {'status': 'not_connected', 'repositories': []}
     assert len(calls) == 2
     with app.state.session_factory() as session:
         assert [
@@ -286,6 +288,7 @@ def test_migrated_settings_and_active_context_on_both_databases(migrated_setting
         )
         payload = asdict(result)
         payload.pop('context_scope')
+        payload.pop('git')
         return httpx.Response(200, json={'data': {'text': json.dumps(payload)}})
 
     def factory(model):

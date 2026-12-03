@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from tracereq.application.analysis_ports import AnalysisSettingsRepository
+from tracereq.application.git_ports import GitRepositoryStore
 from tracereq.application.jira_ports import JiraRepository
 from tracereq.application.ports import (
     ApprovalRepository,
@@ -37,6 +38,7 @@ from tracereq.infrastructure.persistence.approvals import SqlAlchemyApprovalRepo
 from tracereq.infrastructure.persistence.catalogs import SqlAlchemyCatalogRepository
 from tracereq.infrastructure.persistence.comments import SqlAlchemyCommentRepository
 from tracereq.infrastructure.persistence.escalations import SqlAlchemyEscalationRepository
+from tracereq.infrastructure.persistence.git import SqlAlchemyGitRepositoryStore
 from tracereq.infrastructure.persistence.history import SqlAlchemyHistoryRepository
 from tracereq.infrastructure.persistence.identity import (
     SqlAlchemyLoginSessionRepository,
@@ -52,6 +54,7 @@ from tracereq.infrastructure.persistence.revisions import SqlAlchemyRevisionRepo
 
 class SqlAlchemyUnitOfWork:
     analysis_settings: AnalysisSettingsRepository
+    git: GitRepositoryStore
     jira: JiraRepository
     escalations: EscalationRepository
     approvals: ApprovalRepository
@@ -97,6 +100,7 @@ class SqlAlchemyUnitOfWork:
     def __enter__(self) -> Self:
         self._session = self._session_factory()
         self.analysis_settings = SqlAlchemyAnalysisSettingsRepository(self._session)
+        self.git = SqlAlchemyGitRepositoryStore(self._session)
         self.jira = SqlAlchemyJiraRepository(self._session)
         self.escalations = SqlAlchemyEscalationRepository(self._session)
         self.approvals = SqlAlchemyApprovalRepository(self._session)

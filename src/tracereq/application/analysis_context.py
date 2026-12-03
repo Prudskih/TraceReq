@@ -17,7 +17,7 @@ _STOP_WORDS = frozenset(
 )
 
 
-def _terms(text: str) -> set[str]:
+def analysis_terms(text: str) -> set[str]:
     return {
         word
         for word in re.findall(r'\w+', text.casefold().replace('ё', 'е'))
@@ -67,9 +67,9 @@ class AnalysisContextSelector:
             remaining -= _size(reference)
         if remaining < 0:
             raise AnalysisUnavailable('Выбранная редакция превышает предел контекста анализа.')
-        query = _terms(target.title + ' ' + target.description)
+        query = analysis_terms(target.title + ' ' + target.description)
         if reference is not None:
-            query |= _terms(reference.title + ' ' + reference.description)
+            query |= analysis_terms(reference.title + ' ' + reference.description)
         ranked: list[tuple[tuple[bool, float, int, int], AnalysisSource, int]] = []
         eligible = matching = 0
         for source in candidates:
@@ -79,7 +79,7 @@ class AnalysisContextSelector:
             if source.requirement_id == target.requirement_id:
                 continue
             eligible += 1
-            title, description = _terms(source.title), _terms(source.description)
+            title, description = analysis_terms(source.title), analysis_terms(source.description)
             linked = source.requirement_id in linked_ids
             overlap = 3 * len(query & title) + len(query & description)
             if not linked and not overlap:

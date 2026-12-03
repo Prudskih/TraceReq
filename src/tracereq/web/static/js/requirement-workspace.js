@@ -84,6 +84,7 @@ window.RequirementWorkspace = (() => {
         const header = node('header', undefined, root(), 'trq-card-header');
         ctx.heading = node(full ? 'h1' : 'h2', id ? `Требование #${id}` : 'Создать требование', header);
         const tools = node('div', undefined, header, 'trq-card-tools');
+        ctx.tools = tools;
         if (trail.length) action(`Назад к #${trail.at(-1).id}`, tools, async () => {
             if (!await canLeave()) return;
             const previous = trail.pop(); await open(previous.id, {...previous, keepTrail:true, skipGuard:true});
@@ -131,6 +132,14 @@ window.RequirementWorkspace = (() => {
             const [req, proposals, revisions, rounds, types] = await Promise.all([request(base(id)), request(`${base(id)}/proposals`), allRevisions(id), allRounds(id), request('/catalogs/requirement_type')]);
             if (current !== ctx) return false;
             Object.assign(ctx, {req, proposals, revisions, rounds, types});
+            if ((window.CURRENT_PROJECT_PERMISSIONS || []).includes('archive_requirement')) {
+                action('В архив', ctx.tools, async () => {
+                    if (!window.confirm(`Архивировать требование #${id}? Через неделю оно будет удалено.`)) return;
+                    if (!await canLeave()) return;
+                    await request(`${base(id)}/archive`, {method:'POST'});
+                    window.location.assign(`/project/${window.CURRENT_PROJECT_ID}/archive`);
+                });
+            }
             ctx.viewer.replaceChildren();
             const label = node('label', 'Версия требования', ctx.selectors, 'field'); ctx.version = node('select', undefined, label);
             if (req.active_revision_id) ctx.version.add(new Option('Действующая редакция', 'active'));
@@ -189,10 +198,12 @@ window.RequirementWorkspace = (() => {
         node('h3', content.title, ctx.viewer, 'trq-card-title');
         if ((window.CURRENT_PROJECT_PERMISSIONS || []).includes('analyze_requirement')) {
             const analysis = node('section', undefined, ctx.viewer, 'trq-analysis');
-            const disposeQuality = RequirementAnalysis.mount(analysis, ctx.id, revision.id);
+            const git = window.AnalysisGit.mount(analysis, window.CURRENT_PROJECT_ID);
+            const qualityHost = node('section', undefined, analysis);
+            const disposeQuality = RequirementAnalysis.mount(qualityHost, ctx.id, revision.id, git);
             const changeHost = node('section', undefined, analysis);
-            const disposeChanges = RequirementChangeAnalysis.mount(changeHost, ctx.req, revision.id);
-            ctx.analysisDispose = () => { disposeChanges(); disposeQuality(); };
+            const disposeChanges = RequirementChangeAnalysis.mount(changeHost, ctx.req, revision.id, git);
+            ctx.analysisDispose = () => { git.dispose(); disposeChanges(); disposeQuality(); };
         }
         const isActive = revision.id === ctx.req.active_revision_id;
         node('p', isActive ? 'Действующая редакция' : 'Предлагаемая редакция — ещё не действует', ctx.viewer, isActive ? 'trq-revision-active' : 'trq-revision-proposed');
@@ -244,8 +255,9 @@ window.RequirementWorkspace = (() => {
                 for (const entry of [...entries].reverse()) {
                     const article = node('article', undefined, detached, 'trq-history-entry');
                     node('strong', `${entry.changed_by || 'Система'} · ${date(entry.changed_at)}`, article);
-                    const events = {CREATE:'Создано требование',UPDATE:'Сохранена редакция',PROPOSAL_CREATE:'Создано предложение',ANALYST_REVIEW:'Рассмотрено аналитиком',APPROVAL_CONFIGURE:'Изменены настройки согласования',APPROVAL_START:'Начато согласование',APPROVAL_DECISION:'Принято решение',REVISION_PUBLISH:'Опубликована редакция',CHANGE_CONFIRM:'Подтверждено изменение',ESCALATION_OPEN:'Открыта эскалация',ESCALATION_DISCUSS:'Обсуждение эскалации',ESCALATION_CLOSE:'Завершена эскалация'};
+                    const events = {CREATE:'Создано требование',UPDATE:'Сохранена редакция',PROPOSAL_CREATE:'Создано предложение',ANALYST_REVIEW:'Рассмотрено аналитиком',APPROVAL_CONFIGURE:'Изменены настройки согласования',APPROVAL_START:'Начато согласование',APPROVAL_DECISION:'Принято решение',REVISION_PUBLISH:'Опубликована редакция',CHANGE_CONFIRM:'Подтверждено изменение',ESCALATION_OPEN:'Открыта эскалация',ESCALATION_DISCUSS:'Обсуждение эскалации',ESCALATION_CLOSE:'Завершена эскалация',ARCHIVE:'Отправлено в архив',RESTORE:'Восстановлено из архива'};
                     node('p', events[entry.change_type] || 'Изменено требование', article);
+                    if (entry.change_type === 'ARCHIVE' || entry.change_type === 'RESTORE') continue;
                     const labels = {title:'Название',description:'Описание',requirement_type:'Тип',status:'Статус',priority:'Приоритет',sources:'Источники',source:'Прежний источник',legacy_source:'Прежний источник',author:'Автор',creator_role:'Роль создания',editor_role:'Роль редактора',proposal_id:'Предложение',revision_id:'Редакция',previous_revision_id:'Прежняя редакция',target_revision_id:'Обсуждаемая редакция',round_id:'Раунд',mode:'Режим',approver_ids:'Согласующие',action:'Решение',comment:'Комментарий',reason:'Основание',resolution:'Завершение',outcome:'Результат'};
                     for (const [label, value] of [['До изменения',entry.old_values],['После изменения',entry.new_values]]) if (value) {
                         node('h4',label,article); const details = node('dl',undefined,article,'trq-requirement-attributes');
