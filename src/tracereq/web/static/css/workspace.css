@@ -250,3 +250,45 @@
 .trq-access-table th:nth-child(3) { width: 29%; }
 .trq-access-table .trq-row-actions { flex-wrap: wrap; }
 #accessError:not(:empty) { color: #a33f37; margin: 12px 0; }
+
+/* Навигация в карточке и возврат к списку при увеличении масштаба */
+.trq-app :focus-visible { outline: 3px solid #1464a7; outline-offset: 2px; scroll-margin-block: 95px; }
+.trq-topbar :focus-visible { outline-color: white; }
+.trq-list-status:empty, .trq-card-feedback:empty { display: none; }
+.trq-next-step, .trq-card-feedback, .trq-revision-active { background: #edf5fb; color: #234e70; font-size: 13px; padding: 8px 10px; margin: 9px 0; }
+.trq-revision-active { color: #1d604d; background: #ebf7f1; border-left: 3px solid #358568; }
+.trq-revision-proposed, .trq-card-meta, .trq-action-reason, .trq-card-status { font-size: 12px; }
+.trq-card-tabs, .trq-card-header, .trq-app #requirementPager { flex-wrap: wrap; }
+.trq-app .trq-card-tabs button { font-size: 12px; color: #435d72; }
+.trq-card-main, .trq-revision-selectors .field, .trq-requirement-layout > div { min-width: 0; }
+.trq-analysis summary { cursor: pointer; color: #175b95; padding: 6px 0; }
+.trq-card-feedback input { width: 100%; }
+.trq-app .trq-requirements-table { min-width: 550px; }
+.trq-requirement-layout.has-requirement .trq-requirement-list { overflow-x: auto; }
+.trq-requirement-layout.has-requirement .trq-requirements-table th { top: 0; }
+.trq-app button[aria-busy=true] { cursor: progress; }
+@media (max-width: 1100px) {
+    .trq-app { min-width: 0; }
+    .trq-shell { grid-template-columns: 170px minmax(0, 1fr); }
+    .trq-content { padding: 16px; }
+    .trq-requirement-layout.has-requirement { display: flex; flex-direction: column-reverse; }
+    .trq-requirement-layout.has-requirement > * { width: 100%; }
+    .trq-requirement-card { position: static; max-height: none; }
+    .trq-card-resize { display: none; }
+    .trq-requirement-list { overflow-x: auto; }
+    .trq-requirements-table th { top: 0; }
+    .trq-full-requirement .trq-card-columns, .trq-full-requirement .trq-card-columns:has(.trq-card-comments[hidden]), .trq-full-requirement .trq-revision-selectors { grid-template-columns: minmax(0, 1fr); }
+    .trq-full-requirement .trq-card-comments { padding: 0; border: 0; }
+}
+@media (max-width: 760px) {
+    .trq-shell { display: block; }
+    .trq-sidebar { position: static; min-height: 0; padding: 8px; }
+    .trq-nav, .trq-project-roles { display: flex; flex-flow: row wrap; gap: 5px; padding: 0; }
+    .trq-nav a, .trq-type-choice { width: auto; padding: 6px; }
+    #requirementTypeNav { display: flex; flex-wrap: wrap; }
+    .trq-topbar { height: auto; padding: 8px; gap: 8px; flex-wrap: wrap; }
+    .trq-account, .trq-app .app-header { flex-wrap: wrap; }
+    .trq-content { overflow-wrap: anywhere; }
+    .trq-app .filters-bar { align-items: stretch; }
+    .trq-requirement-search { min-width: 0; }
+}

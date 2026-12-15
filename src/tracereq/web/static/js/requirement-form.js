@@ -17,10 +17,16 @@ window.RequirementForm = (() => {
     };
     async function request(path, options) {
         const response = await TraceReqAuth.fetch(`/api/projects/${window.CURRENT_PROJECT_ID}${path}`, options);
-        const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Не удалось сохранить редакцию.'); return data;
+        const data = await response.json();
+        if (!response.ok) throw Object.assign(new Error(data.error || 'Не удалось сохранить редакцию.'), {status:response.status});
+        return data;
     }
     async function mount(parent, {req, proposal, revision, draft, onSave, onCancel}) {
         const creating = !req;
+        const [types, statuses, priorities, candidates, availableRoles] = await Promise.all([
+            request('/catalogs/requirement_type'), request('/catalogs/status'), request('/catalogs/priority'), request('/source-candidates'),
+            request(creating ? '/creation-roles' : `/requirements/${req.id}/editing-roles`),
+        ]);
         const form = node('form', undefined, parent); form.className = 'trq-requirement-form';
         const field = (text, tag = 'input') => { const label = node('label', text, form); label.className = 'field'; return node(tag, undefined, label); };
         const title = field('Название *'); title.required = true; title.maxLength = 500;
@@ -36,10 +42,10 @@ window.RequirementForm = (() => {
         const saveButton = node('button', creating ? 'Создать требование' : 'Сохранить редакцию', footer); saveButton.className = 'btn btn-primary'; saveButton.type = 'submit'; saveButton.disabled = true;
         const cancel = node('button', 'Отмена', footer); cancel.type = 'button'; cancel.className = 'btn btn-secondary'; cancel.onclick = onCancel;
         const content = revision?.content;
-        const [types, statuses, priorities, candidates, availableRoles] = await Promise.all([
-            request('/catalogs/requirement_type'), request('/catalogs/status'), request('/catalogs/priority'), request('/source-candidates'),
-            request(creating ? '/creation-roles' : `/requirements/${req.id}/editing-roles`),
-        ]);
+        const conflict = node('a', 'Открыть последнюю редакцию в новой вкладке', form);
+        conflict.hidden = true; conflict.target = '_blank'; conflict.rel = 'noopener';
+        if (!creating) conflict.href = `/project/${window.CURRENT_PROJECT_ID}/requirements/${req.id}?version=${proposal.id}`;
+        title.oninput = () => title.setCustomValidity('');
         for (const [select, entries, key, defaultCode] of [[type,types,'requirement_type',''], [status,statuses,'status','DRAFT'], [priority,priorities,'priority','MEDIUM']]) {
             if (select === type && creating) select.add(new Option('Выберите тип', ''));
             for (const item of entries) {
@@ -65,7 +71,14 @@ window.RequirementForm = (() => {
             for (const option of sources.options) option.selected = draft.source_user_ids.includes(Number(option.value));
         }
         async function save() {
+            if (!title.value.trim()) {
+                message.textContent = 'Введите название требования.';
+                title.setCustomValidity(message.textContent); title.reportValidity(); title.focus();
+                return false;
+            }
             if (saving || !form.reportValidity()) return false;
+            conflict.hidden = true;
+            saveButton.textContent = 'Сохранение…';
             saving = true; message.textContent = ''; form.querySelectorAll('input, textarea, select, button').forEach(item => { item.disabled = true; });
             try {
                 const value = values();
@@ -78,8 +91,16 @@ window.RequirementForm = (() => {
                 const result = await request(creating ? '/requirements' : `/requirements/${req.id}/proposals/${proposal.id}`, {method:creating?'POST':'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)});
                 baseline = JSON.stringify(values());
                 await onSave(result); return true;
-            } catch (error) { message.textContent = error.message; return false; }
-            finally { saving = false; form.querySelectorAll('input, textarea, select, button').forEach(item => { item.disabled = false; }); }
+            } catch (error) {
+                conflict.hidden = creating || error.status !== 409;
+                message.textContent = error.message + (conflict.hidden ? '' : ' Ввод сохранён в этой форме. Сверьте изменения и перенесите их в актуальную редакцию.');
+                if (!conflict.hidden) conflict.focus();
+                return false;
+            } finally {
+                saving = false;
+                saveButton.textContent = creating ? 'Создать требование' : 'Сохранить редакцию';
+                form.querySelectorAll('input, textarea, select, button').forEach(item => { item.disabled = false; });
+            }
         }
         form.onsubmit = event => { event.preventDefault(); save(); };
         saveButton.disabled = false; title.focus();

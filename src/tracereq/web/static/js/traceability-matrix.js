@@ -5,6 +5,12 @@ window.TraceabilityMatrix = (() => {
     const api=path=>`/api/projects/${window.CURRENT_PROJECT_ID}${path}`;
     async function request(path,options) {const response=await TraceReqAuth.fetch(api(path),options),data=await response.json();if(!response.ok)throw new Error(data.error||'Не удалось загрузить матрицу.');return data;}
     function button(text,parent,run) {const el=node('button',text,parent,'btn btn-secondary');el.type='button';el.onclick=run;return el;}
+    function requirementLink(axis, cell) {
+        const link = node('a', ` #${axis.id}`, cell, 'trq-text-button');
+        link.href = `/project/${window.CURRENT_PROJECT_ID}/requirements/${axis.id}`;
+        link.target = '_blank'; link.rel = 'noopener';
+        link.setAttribute('aria-label', `Открыть #${axis.id} · ${axis.title} в новой вкладке`);
+    }
     function cellLinks(data) {
         const result=new Map();
         for(const link of data.links) {result.set(`${link.source_requirement_id}:${link.target_requirement_id}`,link);if(link.is_symmetric)result.set(`${link.target_requirement_id}:${link.source_requirement_id}`,link);}
@@ -47,7 +53,7 @@ window.TraceabilityMatrix = (() => {
             const columnHeaders=[],rows=[],cells=[],map=cellLinks(data);
             for(let index=0;index<data.columns.length;index++) {
                 const axis=data.columns[index],cell=node('th',undefined,head);cell.scope='col';cell.title=`#${axis.id} · ${axis.title}`;
-                const badge=node('span',axis.short_label,cell,'trq-type-badge');if(/^#[0-9a-f]{6}$/i.test(axis.color))badge.style.setProperty('--type-color',axis.color);node('span',` #${axis.id}`,cell);
+                const badge=node('span',axis.short_label,cell,'trq-type-badge');if(/^#[0-9a-f]{6}$/i.test(axis.color))badge.style.setProperty('--type-color',axis.color);requirementLink(axis,cell);
                 if(index===0||data.columns[index-1].requirement_type_id!==axis.requirement_type_id)cell.classList.add('trq-type-boundary-column');
                 columnHeaders.push(cell);
             }
@@ -59,7 +65,7 @@ window.TraceabilityMatrix = (() => {
                 if(rowBoundary)tr.classList.add('trq-type-boundary-row');
                 const heading=node('th',undefined,tr);heading.scope='row';heading.title=`#${axis.id} · ${axis.title}`;
                 const badge=node('span',axis.short_label,heading,'trq-type-badge');if(/^#[0-9a-f]{6}$/i.test(axis.color))badge.style.setProperty('--type-color',axis.color);
-                node('span',` #${axis.id}`,heading);rows.push(heading);cells[r]=[];
+                requirementLink(axis,heading);rows.push(heading);cells[r]=[];
                 for(let c=0;c<data.columns.length;c++) {
                     const target=data.columns[c],cell=node('td',undefined,tr),link=map.get(`${axis.id}:${target.id}`);cells[r].push(cell);
                     if(c===0||data.columns[c-1].requirement_type_id!==target.requirement_type_id)cell.classList.add('trq-type-boundary-column');
@@ -78,6 +84,7 @@ window.TraceabilityMatrix = (() => {
     }
     function openCell(source,target,link) {
         const dialog=node('dialog',undefined,document.body,'trq-unsaved-dialog trq-matrix-dialog');
+        dialog.setAttribute('aria-label',link?'Связь требований':'Создать связь');
         node('h2',link?'Связь требований':'Создать связь',dialog);
         node('p',`#${source.id} · ${source.title}`,dialog);const direction=node('p',link?.is_symmetric?'↔':'→',dialog);node('p',`#${target.id} · ${target.title}`,dialog);
         const content=node('div',undefined,dialog);const error=node('p','',dialog,'error-text');error.setAttribute('role','status');const actions=node('div',undefined,dialog,'trq-form-actions');let busy=false;

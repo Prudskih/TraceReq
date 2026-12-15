@@ -83,3 +83,24 @@ test('a removed last page reloads the last existing page', async () => {
     assert.equal(run('requirementOffset'), 25);
     assert.equal(run('allRequirements[0].id'), 26);
 });
+
+test('empty project, no matches and empty decision queue use distinct messages', () => {
+    const {run, element} = setup();
+    assert.equal(run('emptyListMessage(0)'), 'В проекте пока нет требований.');
+    assert.match(run("projectPermissions.add('suggest_requirement'); emptyListMessage(0)"), /первое/);
+    assert.match(run('emptyListMessage(1)'), /сбросьте/);
+    assert.match(run('pendingDecisionsOnly = true; emptyListMessage(0)'), /решения/);
+    element('requirementSearch').value = 'заказ';
+    assert.match(run('emptyListMessage(0)'), /запрос/);
+});
+
+test('graph and matrix do not overwrite scroll offset and selected row in list', () => {
+    const {run, storage} = setup();
+    run('window.scrollY = 900; selectedRequirementId = 22; saveRequirementListState()');
+    for (const view of ['matrix','mindmap']) {
+        run(`currentView = '${view}'; window.scrollY = 0; selectedRequirementId = 7; saveRequirementListState()`);
+        const state = JSON.parse([...storage.values()][0]);
+        assert.equal(state.scroll, 900);
+        assert.equal(state.selectedId, 22);
+    }
+});

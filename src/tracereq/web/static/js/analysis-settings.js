@@ -39,15 +39,25 @@
         projectStatus.textContent = data.enabled ? 'Ручной анализ в проекте включён.' : 'Ручной анализ в проекте отключён.';
     }
 
-    request().then(data => {
-        enabled.checked = data.enabled;
-        model.value = data.model;
-        button.disabled = false;
-        showProjectStatus(data);
-    }).catch(error => {
-        projectStatus.textContent = 'Не удалось загрузить состояние анализа проекта.';
-        status.textContent = error.message;
-    });
+    const retry = document.getElementById('analysisSettingsRetry');
+    retry.onclick = load;
+    async function load() {
+        retry.hidden = true;
+        status.textContent = '';
+        projectStatus.textContent = 'Загрузка настроек анализа проекта…';
+        try {
+            const data = await request();
+            enabled.checked = data.enabled;
+            model.value = data.model;
+            button.disabled = false;
+            showProjectStatus(data);
+        } catch (error) {
+            projectStatus.textContent = 'Не удалось загрузить состояние анализа проекта.';
+            status.textContent = error.message;
+            retry.hidden = false;
+        }
+    }
+    load();
     form.addEventListener('submit', async event => {
         event.preventDefault(); if (saving) return;
         saving = true; button.disabled = true;

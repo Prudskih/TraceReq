@@ -17,9 +17,10 @@ window.RequirementWorkspace = (() => {
     function action(text, parent, run, primary = false) {
         const button = node('button', text, parent, primary ? 'btn btn-primary' : 'btn btn-secondary'); button.type = 'button';
         button.onclick = async () => {
-            button.disabled = true;
+            if (button.getAttribute('aria-busy') === 'true') return;
+            button.setAttribute('aria-busy', 'true');
             try { await run(); } catch (error) { const message = current?.error; if (message) message.textContent = error.message; }
-            finally { if (button.isConnected) button.disabled = false; }
+            finally { button.removeAttribute('aria-busy'); }
         };
         return button;
     }
@@ -47,6 +48,7 @@ window.RequirementWorkspace = (() => {
         const editor = form || linkForm;
         leaving = new Promise(resolve => {
             const dialog = node('dialog', undefined, document.body, 'trq-unsaved-dialog');
+            dialog.setAttribute('aria-label', 'Несохранённые изменения');
             node('h2', 'Несохранённые изменения', dialog);
             node('p', 'Сохранить изменения перед переходом?', dialog);
             const buttons = node('div', undefined, dialog, 'trq-form-actions');
@@ -62,11 +64,15 @@ window.RequirementWorkspace = (() => {
     async function close() {
         if (!await canLeave()) return;
         if (full) { window.location.assign(`/project/${window.CURRENT_PROJECT_ID}`); return; }
+        const id = current?.id;
         current?.analysisDispose?.();
         current = null; form = null; linkForm = null; trail = []; root().replaceChildren(); root().hidden = true;
         if (typeof selectedRequirementId !== 'undefined') selectedRequirementId = null;
         document.getElementById('requirementLayout').classList.remove('has-requirement');
         document.querySelectorAll('.trq-requirements-table tr.selected').forEach(row => row.classList.remove('selected'));
+        if (id) focusRequirementRow(id);
+        else document.getElementById('addRequirementBtn').focus();
+        saveRequirementListState();
     }
     function shell(id) {
         const ctx = {id, tab:'description', revisions:[], rounds:[], generation:0, readyTabs:new Set()}; current = ctx; form = null; linkForm = null;
@@ -83,6 +89,8 @@ window.RequirementWorkspace = (() => {
         }
         const header = node('header', undefined, root(), 'trq-card-header');
         ctx.heading = node(full ? 'h1' : 'h2', id ? `Требование #${id}` : 'Создать требование', header);
+        ctx.heading.tabIndex = -1;
+        ctx.heading.focus();
         const tools = node('div', undefined, header, 'trq-card-tools');
         ctx.tools = tools;
         if (trail.length) action(`Назад к #${trail.at(-1).id}`, tools, async () => {
@@ -92,6 +100,7 @@ window.RequirementWorkspace = (() => {
         if (!full) action('Развернуть', tools, expand);
         action(full ? 'К списку' : 'Закрыть', tools, close);
         ctx.error = node('p', '', root(), 'error-text'); ctx.error.setAttribute('role', 'alert');
+        ctx.feedback = node('p', '', root(), 'trq-card-feedback'); ctx.feedback.setAttribute('role', 'status');
         ctx.notice = node('div', undefined, root(), 'trq-card-notice'); ctx.notice.hidden = true;
         ctx.selectors = node('div', undefined, root(), 'trq-revision-selectors');
         const columns = node('div', undefined, root(), 'trq-card-columns');
@@ -144,8 +153,7 @@ window.RequirementWorkspace = (() => {
             const label = node('label', 'Версия требования', ctx.selectors, 'field'); ctx.version = node('select', undefined, label);
             if (req.active_revision_id) ctx.version.add(new Option('Действующая редакция', 'active'));
             proposals.forEach(p => ctx.version.add(new Option(`Предложение #${p.id} · ${p.creator_name} · ${date(p.created_at)} · ${states[p.review_state] || p.review_state}`, p.id)));
-            const initial = options.version ?? RequirementVersions.initialVersion(req, proposals, revisions, options.revision);
-            if ([...ctx.version.options].some(option => option.value === String(initial))) ctx.version.value = String(initial);
+            ctx.version.value = RequirementVersions.initialVersion(req, proposals, revisions, options.revision, options.version);
             const revisionLabel = node('label', 'Редакция', ctx.selectors, 'field'); ctx.revisionSelect = node('select', undefined, revisionLabel);
             ctx.version.onchange = async () => {
                 const next = ctx.version.value; ctx.version.value = ctx.versionValue;
@@ -160,9 +168,10 @@ window.RequirementWorkspace = (() => {
                 try { await renderRevision(ctx, next); } catch (error) { ctx.error.textContent = error.message; }
             };
             if (req.requires_my_decision) { ctx.notice.hidden = false; node('span', 'Требуется ваше решение', ctx.notice); action('К согласованию', ctx.notice, async () => { if (await leaveLinks(ctx)) await showPendingRound(ctx); }); }
-            await selectVersion(ctx, options.revision);
-            if (options.pending) await showPendingRound(ctx);
+            if (options.pending && req.requires_my_decision) await showPendingRound(ctx);
+            else await selectVersion(ctx, options.revision);
             if (current !== ctx) return false;
+            if (options.message) ctx.feedback.textContent = options.message;
             await RequirementDiscussion.mount(ctx.comments, id);
             if (current !== ctx) return false;
             if (options.edit) await edit(options.draft);
@@ -171,7 +180,16 @@ window.RequirementWorkspace = (() => {
                 document.querySelectorAll('.trq-requirements-table tr').forEach(row => row.classList.toggle('selected', row.dataset.requirementId === String(id)));
             }
             return true;
-        } catch (error) { if (current === ctx) { ctx.viewer.replaceChildren(); ctx.error.textContent = error.message; action('Повторить', ctx.viewer, () => open(id, {...options, skipGuard:true})); } return false; }
+        } catch (error) {
+            if (current === ctx) {
+                ctx.selectors.hidden = true;
+                ctx.viewer.replaceChildren();
+                ctx.error.textContent = error.message;
+                action('Повторить', ctx.viewer, () => open(id, {...options, skipGuard:true}));
+                if (options.revision || options.version) action('Открыть актуальную версию', ctx.viewer, () => open(id, {version:null, revision:null, tab:'description'}));
+            }
+            return false;
+        }
     }
     async function selectVersion(ctx, revisionId) {
         const active = ctx.version.value === 'active';
@@ -179,14 +197,17 @@ window.RequirementWorkspace = (() => {
         const revisions = active ? ctx.revisions.filter(item => item.id === ctx.req.active_revision_id) : ctx.revisions.filter(item => item.proposal_id === proposal?.id);
         ctx.revisionSelect.replaceChildren();
         revisions.forEach(item => ctx.revisionSelect.add(new Option(`#${item.number} · ${item.editor_name} · ${date(item.created_at)}`, item.id)));
-        const selected = revisions.find(item => item.id === Number(revisionId)) || revisions.find(item => item.id === (active ? ctx.req.active_revision_id : proposal?.head_revision_id)) || revisions[0];
-        if (selected) { ctx.revisionSelect.value = String(selected.id); await renderRevision(ctx, selected.id); }
+        const selected = revisions.find(item => item.id === Number(revisionId ?? (active ? ctx.req.active_revision_id : proposal?.head_revision_id)));
+        if (!selected) throw new Error('Редакция не найдена. Обновите карточку требования.');
+        ctx.revisionSelect.value = String(selected.id);
+        await renderRevision(ctx, selected.id);
     }
     async function renderRevision(ctx, revisionId) {
         if (ctx !== current) return;
         const revision = ctx.revisions.find(item => item.id === revisionId);
         if (!revision) return;
         ctx.analysisDispose?.();
+        ctx.feedback.replaceChildren();
         ctx.versionValue = ctx.version.value;
         ctx.revision = revision; ctx.proposal = ctx.proposals.find(item => item.id === revision.proposal_id);
         ctx.readyTabs.clear(); ++ctx.generation; ctx.viewer.replaceChildren();
@@ -196,8 +217,16 @@ window.RequirementWorkspace = (() => {
         if (/^#[0-9a-f]{6}$/i.test(type?.color || '')) badge.style.setProperty('--type-color', type.color);
         badge.title = content.requirement_type;
         node('h3', content.title, ctx.viewer, 'trq-card-title');
+        const isActive = revision.id === ctx.req.active_revision_id;
+        const historical = revision.id !== ctx.proposal.head_revision_id;
+        const kind = isActive ? 'Действующая редакция' : historical ? 'Прежняя редакция' : 'Предлагаемая редакция';
+        node('p', `${kind} №${revision.number} · ID ${revision.id} · Предложение #${ctx.proposal.id}`, ctx.viewer, isActive ? 'trq-revision-active' : 'trq-revision-proposed');
+        node('p', `Статус: ${content.status} · ${historical ? 'Предложение сейчас' : 'Согласование'}: ${states[ctx.proposal.review_state] || 'Не начато'}`, ctx.viewer, 'trq-card-status');
+        const hint = RequirementVersions.nextStep(ctx.proposal, revision, ctx.rounds, window.CURRENT_PROJECT_PERMISSIONS, isActive);
+        if (hint) node('p', hint, ctx.viewer, 'trq-next-step');
         if ((window.CURRENT_PROJECT_PERMISSIONS || []).includes('analyze_requirement')) {
-            const analysis = node('section', undefined, ctx.viewer, 'trq-analysis');
+            const analysis = node('details', undefined, ctx.viewer, 'trq-analysis');
+            node('summary', `Анализ ИИ · редакция ID ${revision.id}`, analysis);
             const git = window.AnalysisGit.mount(analysis, window.CURRENT_PROJECT_ID);
             const qualityHost = node('section', undefined, analysis);
             const disposeQuality = RequirementAnalysis.mount(qualityHost, ctx.id, revision.id, git);
@@ -205,12 +234,21 @@ window.RequirementWorkspace = (() => {
             const disposeChanges = RequirementChangeAnalysis.mount(changeHost, ctx.req, revision.id, git);
             ctx.analysisDispose = () => { git.dispose(); disposeChanges(); disposeQuality(); };
         }
-        const isActive = revision.id === ctx.req.active_revision_id;
-        node('p', isActive ? 'Действующая редакция' : 'Предлагаемая редакция — ещё не действует', ctx.viewer, isActive ? 'trq-revision-active' : 'trq-revision-proposed');
-        node('p', `Статус: ${content.status}`, ctx.viewer, 'trq-card-status');
-        node('p', `${revision.id === ctx.proposal?.head_revision_id ? 'Согласование' : 'Состояние предложения сейчас'}: ${states[ctx.proposal?.review_state] || 'Не начато'}`, ctx.viewer, 'trq-card-status');
         if (ctx.version.value !== 'active') node('p', `Предложение #${ctx.proposal.id} · ${ctx.proposal.creator_name} · ${date(ctx.proposal.created_at)}`, ctx.viewer, 'trq-card-meta');
         const actions = node('div', undefined, ctx.viewer, 'trq-card-actions');
+        action('Скопировать ссылку на редакцию', actions, async () => {
+            const url = RequirementVersions.link(window.location.origin, window.CURRENT_PROJECT_ID, ctx.id, revision.id);
+            try {
+                await navigator.clipboard.writeText(url);
+                if (ctx.revision === revision) ctx.feedback.textContent = `Ссылка на редакцию ID ${revision.id} скопирована.`;
+            } catch {
+                if (ctx.revision !== revision) return;
+                ctx.feedback.textContent = 'Скопируйте ссылку вручную.';
+                const field = node('input', undefined, ctx.feedback);
+                field.setAttribute('aria-label', 'Ссылка на редакцию');
+                field.readOnly = true; field.value = url; field.select();
+            }
+        });
         const graphLink = node('a', 'Граф связей', actions, 'btn btn-secondary'); graphLink.href = `/project/${window.CURRENT_PROJECT_ID}?view=mindmap&requirement=${ctx.id}`;
         const reason = ctx.version.value === 'active' ? 'Выберите предложение для редактирования. Для изменения действующей редакции создайте предложение.' : RequirementForm.editReason(ctx.req, ctx.proposal, revision, ctx.rounds);
         if (RequirementForm.canEdit(ctx.req)) {
@@ -224,6 +262,16 @@ window.RequirementWorkspace = (() => {
             const button = action(text, tabs, async () => { if (ctx.tab === key || await leaveLinks(ctx)) await selectTab(ctx, key); }); button.setAttribute('role', 'tab'); button.id = `requirement-tab-${key}`; button.setAttribute('aria-controls', `requirement-pane-${key}`); ctx.tabs[key] = button;
             const pane = node('section', undefined, ctx.viewer, 'trq-card-pane'); pane.id = `requirement-pane-${key}`; pane.setAttribute('role','tabpanel'); pane.setAttribute('aria-labelledby',button.id); ctx.panes[key] = pane;
         }
+        tabs.onkeydown = async event => {
+            const keys = Object.keys(ctx.tabs);
+            const index = keys.indexOf(ctx.tab);
+            const next = {ArrowLeft:(index+keys.length-1)%keys.length, ArrowRight:(index+1)%keys.length, Home:0, End:keys.length-1}[event.key];
+            if (next === undefined) return;
+            event.preventDefault();
+            if (!await leaveLinks(ctx)) return;
+            ctx.tabs[keys[next]].focus();
+            await selectTab(ctx, keys[next]);
+        };
         const description = ctx.panes.description;
         node('p', content.description || 'Описание не заполнено.', description, 'trq-requirement-description');
         const attributes = node('dl', undefined, description, 'trq-requirement-attributes');
@@ -237,7 +285,11 @@ window.RequirementWorkspace = (() => {
         if (current !== ctx) return;
         ctx.tab = key;
         if (full) window.history.replaceState(null, '', detailUrl(ctx));
-        for (const name of Object.keys(ctx.panes)) { ctx.panes[name].hidden = name !== key; ctx.tabs[name].setAttribute('aria-selected', String(name === key)); }
+        for (const name of Object.keys(ctx.panes)) {
+            ctx.panes[name].hidden = name !== key;
+            ctx.tabs[name].tabIndex = name === key ? 0 : -1;
+            ctx.tabs[name].setAttribute('aria-selected', String(name === key));
+        }
         if (ctx.readyTabs.has(key)) return;
         const generation = ctx.generation, host = ctx.panes[key], detached = document.createElement('div');
         host.textContent = 'Загрузка…'; ctx.readyTabs.add(key);
@@ -304,8 +356,11 @@ window.RequirementWorkspace = (() => {
     }
     async function showPendingRound(ctx) {
         const round = ctx.rounds.find(item => item.state === 'open');
-        if (round) { ctx.version.value = String(round.proposal_id); await selectVersion(ctx, round.revision_id); }
-        await selectTab(ctx, 'approval');
+        if (!round) throw new Error('Раунд завершён. Обновите карточку.');
+        ctx.tab = 'approval';
+        ctx.version.value = String(round.proposal_id);
+        await selectVersion(ctx, round.revision_id);
+        if (ctx === current) ctx.tabs.approval.focus();
     }
     async function edit(draft) {
         const ctx = current;
@@ -315,6 +370,8 @@ window.RequirementWorkspace = (() => {
     }
     async function mountForm(ctx, draft) {
         ctx.viewer.hidden = true; ctx.selectors.hidden = true; ctx.notice.hidden = true; ctx.editHost.hidden = false; ctx.editHost.replaceChildren(); pendingForm = true;
+        ctx.error.textContent = '';
+        ctx.feedback.textContent = 'Загрузка формы…';
         try {
             const mounted = await RequirementForm.mount(ctx.editHost, {
                 req:ctx.req, proposal:ctx.proposal, revision:ctx.revision, draft,
@@ -323,8 +380,8 @@ window.RequirementWorkspace = (() => {
                     if (typeof loadRequirements === 'function') await loadRequirements();
                     if (!ctx.id) {
                         if (full) { transferring = true; window.location.replace(`/project/${window.CURRENT_PROJECT_ID}/requirements/${result.id}`); }
-                        else await open(result.id, {skipGuard:true});
-                    } else await open(ctx.id, {version:String(ctx.proposal.id), revision:result.id, tab:'description', skipGuard:true});
+                        else await open(result.id, {skipGuard:true, message:'Требование создано.'});
+                    } else await open(ctx.id, {version:String(ctx.proposal.id), revision:result.id, tab:'description', skipGuard:true, message:'Редакция сохранена.'});
                 },
                 onCancel:async () => {
                     if (!await canLeave()) return;
@@ -334,8 +391,8 @@ window.RequirementWorkspace = (() => {
                 },
             });
             if (current === ctx) form = mounted;
-        } catch (error) { ctx.error.textContent = error.message; action('Повторить загрузку формы', ctx.editHost, () => mountForm(ctx, draft)); }
-        finally { pendingForm = false; }
+        } catch (error) { ctx.editHost.replaceChildren(); ctx.error.textContent = error.message; action('Повторить загрузку формы', ctx.editHost, () => mountForm(ctx, draft)); }
+        finally { pendingForm = false; ctx.feedback.textContent = ''; }
     }
     async function create(draft) {
         if (!await canLeave()) return;
@@ -346,12 +403,14 @@ window.RequirementWorkspace = (() => {
     async function newProposal(ctx) {
         const roles = await request('/creation-roles');
         const dialog = node('dialog', undefined, document.body, 'trq-unsaved-dialog');
+        dialog.setAttribute('aria-label', 'Создать предложение');
         node('h2', 'Создать предложение', dialog);
         node('p', ctx.req.active_revision_id ? `Основание: действующая редакция ID ${ctx.req.active_revision_id}` : `Основание: выбранная редакция ID ${ctx.revision.id}`, dialog);
         const label = node('label','Роль создания',dialog,'field'), select = node('select',undefined,label);
         if (roles.length > 1) select.add(new Option('Выберите роль',''));
         roles.forEach(role => select.add(new Option(RequirementForm.roles[role] || role,role)));
         const error = node('p','',dialog,'error-text');
+        error.setAttribute('role','alert');
         const buttons = node('div',undefined,dialog,'trq-form-actions');
         const submit = action('Создать предложение', buttons, async () => {
             if (!select.value) { error.textContent = 'Выберите роль создания.'; return; }
@@ -360,7 +419,7 @@ window.RequirementWorkspace = (() => {
                 const proposal = await request(`${base(ctx.id)}/proposals`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({base_revision_id:ctx.req.active_revision_id || ctx.revision.id,creator_role:select.value})});
                 dialog.close(); dialog.remove();
                 await open(ctx.id,{version:String(proposal.id),revision:proposal.head_revision_id,edit:true,skipGuard:true});
-            } catch (failure) { error.textContent = failure.message; }
+            } catch (failure) { error.textContent = failure.message; submit.disabled = false; }
         }, true);
         action('Отмена',buttons,()=>{dialog.close();dialog.remove();});
         dialog.addEventListener('cancel',()=>dialog.remove()); dialog.showModal();
@@ -383,6 +442,12 @@ window.RequirementWorkspace = (() => {
     }
     async function refresh(ids) { if (current?.id && ids.includes(current.id)) await open(current.id); }
     async function init() {
+        root().addEventListener('keydown', event => {
+            if (!full && event.key === 'Escape' && !event.defaultPrevented && !event.target.matches('select, input[type=search]')) {
+                event.preventDefault();
+                close();
+            }
+        });
         window.addEventListener('beforeunload', event => { if (!transferring && dirty()) { event.preventDefault(); event.returnValue = ''; } });
         window.addEventListener('resize', () => { if (!full && current) { resize(root().getBoundingClientRect().width); fitHeight(); } });
         window.addEventListener('scroll', fitHeight, {passive:true});
@@ -406,7 +471,7 @@ window.RequirementWorkspace = (() => {
             if (draft?.id !== (window.INITIAL_REQUIREMENT_ID || null)) draft = null;
         }
         if (window.NEW_REQUIREMENT_PAGE) await create(draft?.values);
-        else await open(window.INITIAL_REQUIREMENT_ID, {version:draft?.version || params.get('version') || undefined, revision:draft?.revision || Number(params.get('revision')) || undefined, tab:['links','jira','approval','history'].includes(params.get('tab'))?params.get('tab'):'description',edit:!!draft,draft:draft?.values});
+        else await open(window.INITIAL_REQUIREMENT_ID, {version:draft?.version || params.get('version') || undefined, revision:draft?.revision ?? params.get('revision') ?? undefined, tab:['links','jira','approval','history'].includes(params.get('tab'))?params.get('tab'):'description',edit:!!draft,draft:draft?.values});
         if (draft && form) { sessionStorage.removeItem(draftKey); params.delete('draft'); window.history.replaceState(null,'',window.location.pathname + (params.size ? '?' + params : '')); }
     }
     document.addEventListener('DOMContentLoaded', init);

@@ -56,7 +56,7 @@ window.RequirementChangeAnalysis = (() => {
                 render(report,output,projectId);
                 window.AnalysisGit?.render(report,output);
                 status.textContent=report.changes.length?'Проверка завершена.':report.summary;
-            }catch(error){if(!disposed){output.replaceChildren();status.textContent=error.message;}}
+            }catch(error){if(!disposed){output.replaceChildren();status.textContent=error.message;button.textContent='Повторить сравнение';}}
             finally{pending=false;if(!disposed)button.disabled=false;}
         };
         return ()=>{disposed=true;controller?.abort();host.replaceChildren();};

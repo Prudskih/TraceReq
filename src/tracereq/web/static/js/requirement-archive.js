@@ -17,7 +17,7 @@
         const row = button.closest('tr');
         const id = row.dataset.requirementId;
         const deleting = button.dataset.archiveAction === 'delete';
-        if (deleting && !window.confirm(`Удалить требование #${id} навсегда?`)) return;
+        if (deleting && !window.confirm(`Удалить требование #${id} навсегда? Все редакции, решения, комментарии и связи будут удалены. Восстановление невозможно. Другие требования и задачи Jira сохранятся.`)) return;
 
         const buttons = row.querySelectorAll('button');
         buttons.forEach(item => { item.disabled = true; });

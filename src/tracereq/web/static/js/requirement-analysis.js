@@ -55,11 +55,12 @@ window.RequirementAnalysis = (() => {
                 const report = await response.json();
                 if (disposed) return;
                 if (!response.ok) throw new Error(report.error || 'Не удалось выполнить анализ.');
+                node('h3', `Анализ требования #${requirementId} · редакция ID ${revisionId}`, output);
                 render(report, output, projectId);
                 window.AnalysisGit?.render(report, output);
                 status.textContent = 'Проверка завершена.';
             } catch (error) {
-                if (!disposed) { output.replaceChildren(); status.textContent = error.message; }
+                if (!disposed) { output.replaceChildren(); status.textContent = error.message; button.textContent = 'Повторить анализ ИИ'; }
             } finally {
                 pending = false; if (!disposed) button.disabled = false;
             }

@@ -49,7 +49,18 @@
     }
 
     async function refresh() {
-        const repositories = await request(url);
+        let repositories;
+        try {
+            repositories = await request(url);
+        } catch (error) {
+            list.replaceChildren();
+            const item = document.createElement('li');
+            item.append(button('Повторить загрузку подключений', () => {
+                if (!busy) update(async () => { await refresh(); status.textContent = ''; });
+            }));
+            list.append(item);
+            throw error;
+        }
         list.replaceChildren();
         if (!repositories.length) {
             const empty = document.createElement('li');
@@ -87,6 +98,7 @@
 
     async function update(operation) {
         busy = true;
+        status.textContent = 'Обновление подключений Git…';
         save.disabled = true;
         try {
             await operation();

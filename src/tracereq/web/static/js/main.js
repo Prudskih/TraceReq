@@ -19,6 +19,7 @@ let selectedRequirementId = null;
 let restoredRequirementState = {};
 const requirementStorageKey = `tracereq:list:${window.CURRENT_USER_ID}:${window.CURRENT_PROJECT_ID}`;
 function saveRequirementListState() {
+    if (currentView !== 'grid' || window.FULL_REQUIREMENT_PAGE) return;
     try { sessionStorage.setItem(requirementStorageKey, JSON.stringify({
         ...getFilterValues(), search: document.getElementById('requirementSearch').value,
         offset: requirementOffset, size: requirementPageSize, pending: pendingDecisionsOnly,
@@ -27,6 +28,10 @@ function saveRequirementListState() {
 }
 
 let currentView = 'grid';
+function focusRequirementRow(id) {
+    const button = id && document.querySelector(`.trq-requirements-table tr[data-requirement-id="${id}"] .trq-requirement-title`);
+    (button || document.getElementById('requirementSearch')).focus();
+}
 // Инициализация при загрузке страницы
 const projectPermissions = new Set(window.CURRENT_PROJECT_PERMISSIONS || []);
 function canProject(permission) { return projectPermissions.has(permission); }
@@ -46,10 +51,11 @@ document.addEventListener('DOMContentLoaded', function() {
         else return loadRequirements().then(() => {
             const scroll = restoredRequirementState.scroll;
             if (Number.isFinite(scroll) && scroll >= 0) window.scrollTo(0, scroll);
+            if (selectedRequirementId) focusRequirementRow(selectedRequirementId);
         });
-    }).catch(error => alert(error.message));
+    }).catch(error => showListError(error, () => window.location.reload()));
     setupEventListeners();
-    window.addEventListener('pagehide', saveRequirementListState);
+    window.addEventListener('pagehide', () => saveRequirementListState());
     const pager = document.createElement('div');
     pager.id = 'requirementPager';
     document.getElementById('requirementsGrid').after(pager);
@@ -115,6 +121,7 @@ function setupEventListeners() {
 
 // Переключение представлений
 function switchView(viewName) {
+    if (currentView === 'grid' && viewName !== 'grid' && requirementLoad) saveRequirementListState();
     currentView = viewName;
     document.getElementById('addRequirementBtn').hidden = viewName !== 'grid' || !(canProject('create_requirement') || canProject('suggest_requirement'));
     document.getElementById('workspaceViewTitle').textContent = {grid:'Требования',matrix:'Матрица трассировки',mindmap:'Граф связей'}[viewName];
@@ -159,12 +166,28 @@ function switchView(viewName) {
     }
 }
 
-// Загрузка всех требований
+function showListError(error, retry) {
+    const message = document.getElementById('requirementListError');
+    message.textContent = error.message + ' ';
+    message.hidden = false;
+    document.getElementById('requirementListStatus').textContent = '';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-secondary';
+    button.textContent = 'Повторить';
+    button.onclick = retry;
+    message.append(button);
+}
+
 async function loadRequirements() {
     if (window.FULL_REQUIREMENT_PAGE) return;
     if (currentView === 'matrix') return displayMatrix();
     if (currentView === 'mindmap') return displayMindMap();
     const generation = ++requirementLoad;
+    const status = document.getElementById('requirementListStatus');
+    const grid = document.getElementById('requirementsGrid');
+    grid.setAttribute('aria-busy', 'true');
+    status.textContent = 'Загрузка требований…';
     try {
         const params = new URLSearchParams({limit: String(requirementPageSize), offset: String(requirementOffset)});
         if (document.getElementById('requirementSearch').value.trim()) params.set('search', document.getElementById('requirementSearch').value.trim());
@@ -198,30 +221,36 @@ async function loadRequirements() {
         document.getElementById('pendingDecisionFilter').setAttribute('aria-pressed', String(pendingDecisionsOnly));
         allRequirements = items;
         renderRequirementPager();
-        if (currentView === 'grid') {
-            applyFilters();
-        } else if (currentView === 'matrix') {
-            displayMatrix();
-        } else if (currentView === 'mindmap') {
-            displayMindMap();
-        }
+        status.textContent = items.length ? '' : emptyListMessage(summary.total);
+        applyFilters();
     } catch (error) {
         if (generation !== requirementLoad || currentView !== 'grid') return;
-        console.error('Ошибка загрузки требований:', error);
-        const message = document.getElementById('requirementListError');
-        message.textContent = error.message; message.hidden = false;
+        grid.replaceChildren();
+        document.getElementById('requirementPager')?.replaceChildren();
+        showListError(error, loadRequirements);
+    } finally {
+        if (generation === requirementLoad) grid.setAttribute('aria-busy', 'false');
     }
 }
 
+function emptyListMessage(totalAcrossTypes) {
+    const {status, priority} = getFilterValues();
+    if (document.getElementById('requirementSearch').value.trim() || status || priority || totalAcrossTypes) {
+        return 'Требований не найдено. Измените запрос или сбросьте фильтры.';
+    }
+    if (pendingDecisionsOnly) return 'Сейчас нет требований, ожидающих вашего решения.';
+    return canProject('create_requirement') || canProject('suggest_requirement')
+        ? 'В проекте пока нет требований. Нажмите «Создать требование», чтобы добавить первое.'
+        : 'В проекте пока нет требований.';
+}
+
 // Отображение требований в сетке
-function displayRequirements(requirements, emptyMessage = 'Нет требований. Добавьте первое требование.') {
+function displayRequirements(requirements) {
     const grid = document.getElementById('requirementsGrid');
     grid.replaceChildren();
     const selectedType = requirementTypes.find(item => String(item.id) === document.getElementById('filterType').value);
     document.getElementById('requirementListTitle').textContent = selectedType?.name || 'Все требования';
-    if (!requirements.length) {
-        const message = document.createElement('p'); message.className = 'trq-list-status'; message.textContent = emptyMessage; grid.append(message); return;
-    }
+    if (!requirements.length) return;
     const table = document.createElement('table'); table.className = 'trq-table trq-requirements-table'; table.setAttribute('aria-label', 'Требования');
     const head = table.createTHead().insertRow();
     const headers = [...(canProject('decide_approval') ? [''] : []), 'ID', 'Название', 'Статус', 'Приоритет', 'Связи'];
@@ -296,7 +325,7 @@ function renderRequirementPager() {
     pager.append(previous, label, next, document.createTextNode(' На странице: '), size);
 }
 function applyFilters() {
-    displayRequirements(allRequirements, 'Нет требований по выбранным фильтрам.');
+    displayRequirements(allRequirements);
 }
 
 function resetFilters() {

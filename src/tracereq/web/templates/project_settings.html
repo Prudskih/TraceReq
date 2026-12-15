@@ -35,6 +35,7 @@
     <div class="field"><label><input id="analysisEnabled" type="checkbox"> Включить ручной анализ в проекте</label></div>
     <div class="field"><label for="analysisModel">Модель OpenAI в OpenCode</label><input id="analysisModel" required maxlength="100" pattern="[a-zA-Z0-9][a-zA-Z0-9._\x2D]*"></div>
     <p id="analysisSettingsStatus" role="status"></p>
+    <button type="button" class="btn btn-secondary" id="analysisSettingsRetry" hidden>Повторить загрузку настроек ИИ</button>
     <button id="analysisSettingsSave" class="btn btn-primary" type="submit" disabled>Сохранить настройки ИИ</button>
   </form>
 </section>
@@ -56,6 +57,7 @@
 <section class="trq-setting-section" id="jiraSettings">
   <h2>Jira Cloud</h2>
   <p id="jiraConnectionStatus" role="status">Загрузка подключения…</p>
+  <button type="button" class="btn btn-secondary" id="jiraRetry" hidden>Повторить проверку Jira</button>
   <form id="jiraConnectForm">
     <div class="field"><label for="jiraSite">Сайт Jira Cloud</label><input id="jiraSite" type="url" required maxlength="300" placeholder="https://example.atlassian.net"></div>
     <div class="field"><label for="jiraProjectKey">Ключ проекта Jira</label><input id="jiraProjectKey" required maxlength="100" pattern="[A-Z][A-Z0-9_]*" placeholder="SCRUM"></div>

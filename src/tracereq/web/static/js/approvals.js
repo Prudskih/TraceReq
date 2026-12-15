@@ -35,7 +35,7 @@ window.ApprovalWorkflow = (() => {
         const label = node('label', 'Комментарий для возврата или отклонения', parent);
         const comment = node('textarea', undefined, label);
         for (const [action, title] of Object.entries(actions)) button(title, parent, async () => {
-            if (action !== 'approve' && !comment.value.trim()) throw new Error('Укажите причину решения');
+            if (action !== 'approve' && !comment.value.trim()) { comment.focus(); throw new Error('Укажите причину решения'); }
             await run({action, comment: comment.value});
         }, status);
     }
@@ -49,6 +49,10 @@ window.ApprovalWorkflow = (() => {
         const status = node('p', undefined, parent); status.setAttribute('role', 'status');
         const base = `/requirements/${req.id}`;
         const branch = `${base}/proposals/${proposal.id}`;
+        async function refresh(message) {
+            await loadRequirements();
+            if (view.isConnected) await viewRequirementDetail(req.id, {message, tab:'approval'});
+        }
         const [config, candidates, initialRounds, reviews, head] = await Promise.all([
             request(branch + '/approval-settings'), request(branch + '/approval-candidates'),
             request(base + '/approval-rounds?limit=50'), request(branch + '/reviews'), request(base + `/revisions/${proposal.head_revision_id}`)]);
@@ -64,6 +68,10 @@ window.ApprovalWorkflow = (() => {
         const mutable = !historical && !locked && !stale && proposal.review_state !== 'review_rejected';
         const chooseMode = mutable && (creator || admin);
         const choosePeople = mutable && (creator || can('start_approval'));
+        if (mutable && !active && head.id !== req.active_revision_id && (!config.mode || !config.approver_ids.length)) {
+            if (!config.mode) node('p', chooseMode ? 'Выберите режим согласования и сохраните настройки.' : 'Ожидается выбор режима автором предложения.', parent);
+            if (!config.approver_ids.length) node('p', choosePeople ? 'Укажите согласующих до запуска раунда.' : 'Согласующие ещё не назначены.', parent);
+        }
         const modeLabel = node('label', 'Режим согласования', parent);
         const mode = node('select', undefined, modeLabel);
         mode.add(new Option('Не выбран', '')); mode.add(new Option('Все согласующие', 'all')); mode.add(new Option('Один согласующий', 'one'));
@@ -78,16 +86,16 @@ window.ApprovalWorkflow = (() => {
             if (chooseMode && mode.value) data.mode = mode.value;
             if (choosePeople) data.approver_ids = Array.from(people.selectedOptions, option => Number(option.value));
             await request(branch + '/approval-settings', 'PUT', data);
-            await viewRequirementDetail(req.id);
+            await refresh('Настройки согласования сохранены.');
         }, status);
         if (can('review_requirement') && mutable && head.id !== req.active_revision_id && ['draft', 'analyst_review'].includes(proposal.review_state)) {
             node('h4', 'Рассмотрение аналитиком', parent);
             const label = node('label', 'Обоснование возврата или отклонения', parent);
             const comment = node('textarea', undefined, label);
             for (const [action, title] of [['accept', 'Принять предложение'], ['return', 'Вернуть на доработку'], ['reject', 'Отклонить предложение']]) button(title, parent, async () => {
-                if (action !== 'accept' && !comment.value.trim()) throw new Error('Укажите причину');
+                if (action !== 'accept' && !comment.value.trim()) { comment.focus(); throw new Error('Укажите причину'); }
                 await request(branch + '/reviews', 'POST', {expected_revision_id: proposal.head_revision_id, action, comment: comment.value});
-                await viewRequirementDetail(req.id);
+                await refresh('Результат рассмотрения сохранён.');
             }, status);
         }
         if (can('review_requirement') && req.active_revision_id && mutable && proposal.review_state === 'change_review') {
@@ -95,19 +103,23 @@ window.ApprovalWorkflow = (() => {
             const reason = node('textarea', undefined, parent); reason.setAttribute('aria-label', 'Обоснование эскалации');
             button('Подтвердить и опубликовать изменение', parent, async () => {
                 await request(branch + '/confirm-change', 'POST', {expected_revision_id: head.id});
-                await loadRequirements(); await viewRequirementDetail(req.id);
+                await refresh('Изменение опубликовано.');
             }, status);
             button('Эскалировать на повторное согласование', parent, async () => {
                 if (!reason.value.trim()) throw new Error('Укажите основание эскалации');
                 await request(branch + '/escalate-change', 'POST', {expected_revision_id: head.id, reason: reason.value});
-                await loadRequirements(); await viewRequirementDetail(req.id);
+                await refresh('Изменение передано на повторное согласование.');
             }, status);
         }
         if (can('start_approval') && mutable && head.id !== req.active_revision_id && !active && config.mode && config.approver_ids.length && ['draft', 'reviewed', 'change_escalated'].includes(proposal.review_state)) {
-            button('Начать согласование', parent, async () => {
+            const start = button('Начать согласование', parent, async () => {
                 await request(branch + '/approval-rounds', 'POST', {expected_revision_id: proposal.head_revision_id, expected_configuration_version: config.version});
-                await viewRequirementDetail(req.id);
+                await refresh('Раунд согласования начат.');
             }, status);
+            for (const field of [mode, people]) field.onchange = () => {
+                start.disabled = true;
+                status.textContent = 'Сохраните изменённые настройки перед запуском согласования.';
+            };
         }
         for (const review of reviews) {
             if (selectedRevision && review.revision_id !== selectedRevision.id) continue;
@@ -124,14 +136,20 @@ window.ApprovalWorkflow = (() => {
         async function showRound() {
             roundDetail.replaceChildren();
             if (!roundsSelect.value) return;
-            const data = await request(base + `/approval-rounds/${roundsSelect.value}`);
+            const requested = roundsSelect.value;
+            const data = await request(base + `/approval-rounds/${requested}`);
+            if (requested !== roundsSelect.value) return;
+            if (String(data.round.id) !== requested || data.round.proposal_id !== proposal.id ||
+                (selectedRevision && data.round.revision_id !== selectedRevision.id)) {
+                throw new Error('Раунд не соответствует выбранной редакции. Обновите карточку.');
+            }
             node('p', `Режим: ${data.round.mode === 'all' ? 'все' : 'один'}. Согласующие: ${data.round.approvers.map(user => user.username).join(', ')}. Начат: ${data.round.started_by_name} · ${date(data.round.started_at)}`, roundDetail);
             for (const decision of data.decisions) node('p', `${decision.username}: ${actions[decision.action]} · ${date(decision.created_at)} · ${decision.comment}`, roundDetail);
             if (data.round.state === 'open' && can('decide_approval') && data.round.approvers.some(user => user.user_id === window.CURRENT_USER_ID)
                 && !data.decisions.some(item => item.user_id === window.CURRENT_USER_ID)) {
                 decisions(roundDetail, async body => {
                     await request(base + `/approval-rounds/${data.round.id}/decisions`, 'POST', body);
-                    await loadRequirements(); await viewRequirementDetail(req.id);
+                    await refresh(`Решение по редакции ID ${data.round.revision_id} сохранено.`);
                 }, status);
             }
         }
