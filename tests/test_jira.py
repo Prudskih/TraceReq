@@ -9,9 +9,10 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select, update
+from sqlalchemy import event, func, select, update
 
 from tracereq.domain.jira import JiraIssue, JiraProject, JiraTokens, JiraUnavailable
+from tracereq.infrastructure.persistence.jira import SqlAlchemyJiraRepository
 from tracereq.infrastructure.persistence.migration import upgrade_database
 from tracereq.infrastructure.persistence.models import (
     JiraBindingRow,
@@ -211,6 +212,26 @@ def test_moved_task_is_unavailable_and_wrong_project_cannot_replace_bindings(jir
     assert not issue['available'] and issue['status'] is None
 
 
+def test_valid_grant_needs_no_write_for_binding_or_reading_issues(jira):
+    f = jira
+    assert f.complete().status_code == 303
+    engine = f.app.state.session_factory.kw['bind']
+    statements = []
+
+    def record_grants(conn, cursor, statement, parameters, context, executemany):
+        if 'jira_grants' in statement.lower():
+            statements.append(statement.strip().split()[0].upper())
+
+    event.listen(engine, 'before_cursor_execute', record_grants)
+    try:
+        assert f.client.post(f.route, json={'issue_key': 'SCRUM-1'}).status_code == 201
+        assert f.client.get(f.route).json()['issues'][0]['available']
+    finally:
+        event.remove(engine, 'before_cursor_execute', record_grants)
+    assert statements == ['SELECT', 'SELECT']
+    assert f.provider.refreshes == 0
+
+
 def test_shared_grant_refresh_is_saved_before_later_failure(jira):
     f = jira
     assert f.complete().status_code == 303
@@ -279,23 +300,29 @@ def test_jira_permissions_csrf_isolation_and_cleanup(jira, login_client):
             assert session.scalar(select(func.count()).select_from(row)) == 0
 
 
-def test_concurrent_expiry_refreshes_shared_grant_only_once(jira, login_client):
+def test_concurrent_expiry_refreshes_shared_grant_only_once(jira, login_client, monkeypatch):
     f = jira
     assert f.complete().status_code == 303
     assert f.client.post(f.route, json={'issue_key': 'SCRUM-1'}).status_code == 201
     with f.app.state.session_factory.begin() as session:
         session.execute(update(JiraGrantRow).values(expires_at=datetime(2000, 1, 1)))
+    # Both callers must observe the stale value before either can rotate it.
     barrier = Barrier(2)
+    read_grant = SqlAlchemyJiraRepository.grant
+
+    def synchronized_grant(self, grant_id, *, lock=False):
+        grant = read_grant(self, grant_id, lock=lock)
+        if not lock:
+            barrier.wait(timeout=10)
+        return grant
+
+    monkeypatch.setattr(SqlAlchemyJiraRepository, 'grant', synchronized_grant)
     with TestClient(f.app) as first, TestClient(f.app) as second:
         for client in (first, second):
             login_client(f.app, client)
 
-        def read(client):
-            barrier.wait(timeout=10)
-            return client.get(f.route)
-
         with ThreadPoolExecutor(max_workers=2) as pool:
-            responses = list(pool.map(read, (first, second)))
+            responses = list(pool.map(lambda client: client.get(f.route), (first, second)))
         assert all(
             response.status_code == 200 and response.json()['issues'][0]['available']
             for response in responses

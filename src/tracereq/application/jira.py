@@ -100,11 +100,19 @@ class JiraService:
         )
 
     def _token(self, connection: JiraConnection) -> str:
-        # SQLite and PostgreSQL serialize rotation of the same shared grant.
+        margin = timedelta(seconds=30)
         try:
-            grant = self._uow.jira.lock_grant(connection.grant_id)
+            grant = self._uow.jira.grant(connection.grant_id)
             remaining_analysis_time()
-            if grant.expires_at <= now() + timedelta(seconds=30):
+            if grant.expires_at > now() + margin:
+                return self._cipher.decrypt(grant.access)
+
+            # End the read before taking the SQLite write lock. Another caller
+            # may have rotated this shared grant while we waited for the lock.
+            self._uow.rollback()
+            grant = self._uow.jira.grant(connection.grant_id, lock=True)
+            remaining_analysis_time()
+            if grant.expires_at <= now() + margin:
                 tokens = self._provider.refresh(self._cipher.decrypt(grant.refresh))
                 self._uow.jira.update_grant(grant.id, self._encrypted(tokens))
                 self._uow.commit()  # Persist rotation before any later operation can fail.

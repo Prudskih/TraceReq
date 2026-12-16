@@ -129,14 +129,17 @@ class SqlAlchemyJiraRepository:
         ).one()
         return grant_entity(row)
 
-    def lock_grant(self, grant_id: int) -> JiraGrant:
-        row = self._session.scalars(
-            update(JiraGrantRow)
-            .where(JiraGrantRow.id == grant_id)
-            .values(version=JiraGrantRow.version + 1)
-            .returning(JiraGrantRow),
-            execution_options={'populate_existing': True},
-        ).one_or_none()
+    def grant(self, grant_id: int, *, lock: bool = False) -> JiraGrant:
+        if lock:
+            row = self._session.scalars(
+                update(JiraGrantRow)
+                .where(JiraGrantRow.id == grant_id)
+                .values(version=JiraGrantRow.version + 1)
+                .returning(JiraGrantRow),
+                execution_options={'populate_existing': True},
+            ).one_or_none()
+        else:
+            row = self._session.get(JiraGrantRow, grant_id, populate_existing=True)
         if row is None:
             raise JiraUnavailable('Подключение Jira удалено. Обновите карточку.')
         return grant_entity(row)
