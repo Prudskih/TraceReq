@@ -9,8 +9,10 @@ from tracereq.application.commands import UpdateRequirement
 from tracereq.application.requirements import RequirementService
 from tracereq.domain.access import ProjectRole
 from tracereq.domain.errors import Forbidden, NotFound
+from tracereq.infrastructure.persistence.access import SqlAlchemyMembershipRepository
 from tracereq.infrastructure.persistence.migration import upgrade_database
 from tracereq.infrastructure.persistence.models import MembershipRoleRow, MembershipRow
+from tracereq.infrastructure.persistence.projects import SqlAlchemyProjectRepository
 from tracereq.infrastructure.persistence.uow import SqlAlchemyUnitOfWork
 from tracereq.web.app import create_app
 
@@ -272,6 +274,46 @@ def test_same_user_has_independent_roles_in_different_projects(access_env):
     assert client.get(prefix + '/requirements').status_code == 200
 
 
+def test_project_list_uses_one_membership_read_for_roles_and_permissions(access_env, monkeypatch):
+    _, client, sign_in, add, project, *_ = access_env
+    member = add('participant', [ProjectRole.ANALYST])
+    other = client.post('/api/projects', json={'name': 'Roleless'}).json()
+    assert (
+        client.post(
+            f'/api/projects/{other["id"]}/members', json={'user_id': member.user.id}
+        ).status_code
+        == 201
+    )
+    sign_in('participant')
+    reads = []
+    original = SqlAlchemyMembershipRepository.list_for_user
+
+    def read_then_revoke(repository, user_id):
+        reads.append(user_id)
+        # Simulate a different membership set on the next read.
+        return original(repository, user_id) if len(reads) == 1 else []
+
+    monkeypatch.setattr(SqlAlchemyMembershipRepository, 'list_for_user', read_then_revoke)
+    listed = {item['id']: item for item in client.get('/api/projects').json()}
+    assert reads == [member.user.id]
+    assert listed[project['id']]['roles'] == ['analyst']
+    assert 'edit_requirement' in listed[project['id']]['permissions']
+    assert listed[other['id']]['roles'] == ['team_member']
+    assert 'edit_requirement' not in listed[other['id']]['permissions']
+    assert client.get('/api/projects').json() == []
+
+
+def test_project_removed_between_listing_and_access_read_is_omitted(access_env, monkeypatch):
+    _, client, sign_in, _, project, *_ = access_env
+    sign_in('outsider')
+    monkeypatch.setattr(
+        SqlAlchemyProjectRepository,
+        'list_for_member',
+        lambda repository, user_id: [repository.get(project['id'])],
+    )
+    assert client.get('/api/projects').json() == []
+
+
 def test_permissions_are_enforced_in_application_service_without_http(access_env):
     app, client, sign_in, add, project, requirement, link, admin = access_env
     add('viewer')
@@ -287,6 +329,9 @@ def test_admin_master_access_without_membership_and_project_delete_cleans_roles(
     owner = add('owner', [ProjectRole.PRODUCT_OWNER])
     prefix = f'/api/projects/{project["id"]}'
     assert client.delete(prefix + f'/members/{admin.user.id}').status_code == 200
+    listed = client.get('/api/projects').json()
+    assert listed[0]['roles'] == []
+    assert 'delete_project' in listed[0]['permissions']
     assert client.get(prefix + '/requirements').status_code == 200
     assert (
         client.put(

@@ -9,15 +9,11 @@ router = APIRouter(prefix='/projects', tags=['Projects'])
 
 @router.get('', response_model=list[ProjectOutput])
 def list_projects(service: Projects) -> list[ProjectOutput]:
-    projects = service.list()
-    permissions = service.permissions_for(projects)
-    roles = service.roles_for(projects)
     return [
-        ProjectOutput.model_validate(project).model_copy(
-            update={'permissions': permissions[project.id], 'roles': roles[project.id]}
+        ProjectOutput.model_validate(item.project).model_copy(
+            update={'permissions': item.permissions, 'roles': item.roles}
         )
-        for project in projects
-        if project.id in permissions
+        for item in service.list_with_access()
     ]
 
 
