@@ -2,9 +2,10 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import cache
 from itertools import groupby
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from tracereq.domain.matrix import MatrixArea, MatrixAxis, MatrixLink, MatrixSnapshot
@@ -29,32 +30,44 @@ def matrix_area(
     group_by_type: bool = False,
 ) -> MatrixArea:
     with read_session(factory) as session:
-        query = (
-            select(
-                RequirementRow.id,
-                RequirementRow.title,
-                RequirementRow.requirement_type_id,
-                CatalogEntryRow.name,
-                CatalogEntryRow.short_label,
-                CatalogEntryRow.color,
+
+        def conditions(type_id: int | None) -> list[ColumnElement[bool]]:
+            filters = [
+                RequirementRow.project_id == project_id,
+                RequirementRow.archived_at.is_(None),
+            ]
+            if type_id is not None:
+                filters.append(RequirementRow.requirement_type_id == type_id)
+            return filters
+
+        # Both caches belong to this snapshot. Project, order and page size are fixed.
+        @cache
+        def count(type_id: int | None) -> int:
+            return (
+                session.scalar(
+                    select(func.count()).select_from(RequirementRow).where(*conditions(type_id))
+                )
+                or 0
             )
-            .outerjoin(CatalogEntryRow, CatalogEntryRow.id == RequirementRow.requirement_type_id)
-            .where(RequirementRow.project_id == project_id, RequirementRow.archived_at.is_(None))
-        )
+
+        query = select(
+            RequirementRow.id,
+            RequirementRow.title,
+            RequirementRow.requirement_type_id,
+            CatalogEntryRow.name,
+            CatalogEntryRow.short_label,
+            CatalogEntryRow.color,
+        ).outerjoin(CatalogEntryRow, CatalogEntryRow.id == RequirementRow.requirement_type_id)
         order = (
             [RequirementRow.requirement_type_id, RequirementRow.id]
             if group_by_type
             else [RequirementRow.id]
         )
 
-        def axes(type_id, offset):
-            selected = (
-                query.where(RequirementRow.requirement_type_id == type_id)
-                if type_id is not None
-                else query
-            )
-            total = session.scalar(select(func.count()).select_from(selected.subquery())) or 0
-            items = tuple(
+        @cache
+        def axes(type_id: int | None, offset: int) -> tuple[MatrixAxis, ...]:
+            page = query.where(*conditions(type_id)).order_by(*order).offset(offset).limit(size)
+            return tuple(
                 MatrixAxis(
                     row.id,
                     row.title,
@@ -63,13 +76,14 @@ def matrix_area(
                     row.short_label or '',
                     row.color or '',
                 )
-                for row in session.execute(selected.order_by(*order).offset(offset).limit(size))
+                for row in session.execute(page)
             )
-            return items, total
 
-        rows, row_total = axes(row_type_id, row_offset)
-        columns, column_total = axes(column_type_id, column_offset)
-        total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
+        total = count(None)
+        row_total = count(row_type_id)
+        column_total = count(column_type_id)
+        rows = axes(row_type_id, row_offset)
+        columns = axes(column_type_id, column_offset)
         cells: dict[int, dict[int, str]] = {}
         links = {}
         if rows and columns:
@@ -127,7 +141,9 @@ def matrix_snapshot(factory: sessionmaker[Session], project_id: int) -> Iterator
             MatrixAxis(row.id, row.title)
             for row in session.execute(
                 select(RequirementRow.id, RequirementRow.title)
-                .where(RequirementRow.project_id == project_id, RequirementRow.archived_at.is_(None))
+                .where(
+                    RequirementRow.project_id == project_id, RequirementRow.archived_at.is_(None)
+                )
                 .order_by(RequirementRow.id)
             )
         )
