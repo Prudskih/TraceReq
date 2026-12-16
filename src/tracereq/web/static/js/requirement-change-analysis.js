@@ -6,8 +6,10 @@ window.RequirementChangeAnalysis = (() => {
     function quotes(items, host, projectId) {
         for(const item of items) {
             const quote=node('blockquote',item.text,host);
-            const link=node('a',`Требование #${item.requirement_id}, редакция #${item.revision_id}`,quote);
+            const link=node('a',`Требование #${item.requirement_id}, редакция #${item.revision_id} (в новой вкладке)`,quote);
             link.href=`/project/${projectId}/requirements/${item.requirement_id}?revision=${item.revision_id}`;
+            link.target='_blank';
+            link.rel='noopener';
         }
     }
     function render(report, host, projectId) {

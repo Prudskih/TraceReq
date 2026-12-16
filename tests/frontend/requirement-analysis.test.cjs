@@ -29,6 +29,28 @@ test('analysis starts only on click, suppresses duplicate clicks and renders tex
     assert.equal(walk(e.root).some(node=>node.tag==='script'),false);
     assert.equal(button.disabled,false);assert.equal(e.calls.length,1);
 });
+test('citations to both sides of a finding open the exact revisions in separate tabs', async () => {
+    const e = setup();
+    const pending = find(e.root, 'button', 'Анализировать ИИ').onclick();
+    const data = report();
+    data.relations.push({
+        kind: 'overlap', requirement_id: 12, explanation: 'Совпадает условие',
+        quotes: [data.assessments[0].quotes[0], {requirement_id: 12, revision_id: 124, text: 'Условие'}],
+    });
+    e.respond(data);
+    await pending;
+    const links = walk(e.root).filter(item => item.tag === 'a');
+    assert.deepEqual(links.map(link => link.href), [
+        '/project/3/requirements/10?revision=100',
+        '/project/3/requirements/10?revision=100',
+        '/project/3/requirements/12?revision=124',
+    ]);
+    for (const link of links) {
+        assert.equal(link.target, '_blank');
+        assert.equal(link.rel, 'noopener');
+        assert.match(link.textContent, /в новой вкладке/);
+    }
+});
 test('changing revision or closing discards report and ignores an in-flight answer',async()=>{
     const e=setup();const pending=find(e.root,'button','Анализировать ИИ').onclick();
     e.dispose();assert.equal(e.calls[0].options.signal.aborted,true);

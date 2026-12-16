@@ -29,6 +29,9 @@ test('comparison is manual and suppresses duplicate requests; model text cannot 
     assert.ok(find(e.root,'p','<script>unsafe</script>'));
     assert.ok(find(e.root,'p','<b>CSV</b> · To Do'));assert.equal(walk(e.root).some(item=>item.tag==='script'),false);
     assert.equal(find(e.root,'a').href,'/project/3/requirements/10?revision=100');
+    assert.equal(find(e.root,'a').target,'_blank');
+    assert.equal(find(e.root,'a').rel,'noopener');
+    assert.match(find(e.root,'a').textContent,/в новой вкладке/);
     assert.ok(find(e.root,'li','Уточните совместимость.'));assert.equal(button.disabled,false);
 });
 test('missing active revision or selecting the active revision provides no comparison action',()=>{
