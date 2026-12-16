@@ -491,6 +491,9 @@ class AnalysisSettingsRow(Base):
     )
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     model: Mapped[str] = mapped_column(String(100), nullable=False)
+    context_limit: Mapped[int | None] = mapped_column(Integer)
+    context_max_bytes: Mapped[int | None] = mapped_column(Integer)
+    glossary: Mapped[list[list[str]] | None] = mapped_column(JSON)
 
 
 class JiraConnectionRow(Base):

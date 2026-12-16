@@ -182,6 +182,13 @@ def test_cross_requirement_findings_require_exact_quotes_of_both_sides(kind):
         kind, 20, 200, 'Разные ограничения времени', (TARGET_QUOTE, RELATED_QUOTE)
     )
     validate_analysis_report(REQUEST, replace(report(), relations=(finding,)))
+    third = replace(RELATED, requirement_id=30, revision_id=300)
+    extra = replace(RELATED_QUOTE, requirement_id=30, revision_id=300)
+    with pytest.raises(InvalidInput):
+        validate_analysis_report(
+            replace(REQUEST, context=(RELATED, third)),
+            replace(report(), relations=(replace(finding, quotes=(*finding.quotes, extra)),)),
+        )
     with pytest.raises(InvalidInput):
         validate_analysis_report(
             REQUEST, replace(report(), relations=(replace(finding, quotes=(TARGET_QUOTE,)),))

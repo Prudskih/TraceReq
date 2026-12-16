@@ -8,7 +8,12 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, aliased, sessionmaker
 
-from tracereq.application.analysis_context import AnalysisContextPolicy, AnalysisContextSelector
+from tracereq.application.analysis_context import (
+    AnalysisContextPolicy,
+    AnalysisContextSelector,
+    CandidateDecision,
+    ContextPreview,
+)
 from tracereq.application.analysis_deadline import remaining_analysis_time
 from tracereq.domain.analysis import (
     AnalysisContextScope,
@@ -86,6 +91,23 @@ class SqlAlchemyAnalysisContextReader:
         self._fits = fits
 
     def load(self, project_id: int, requirement_id: int, revision_id: int) -> AnalysisInput:
+        return self._load(project_id, requirement_id, revision_id, None)
+
+    def preview(self, project_id: int, requirement_id: int, revision_id: int) -> ContextPreview:
+        decisions: list[CandidateDecision] = []
+        request = self._load(project_id, requirement_id, revision_id, decisions)
+        assert request.context_scope is not None
+        return ContextPreview(
+            request.target, request.context, request.context_scope, tuple(decisions)
+        )
+
+    def _load(
+        self,
+        project_id: int,
+        requirement_id: int,
+        revision_id: int,
+        decisions: list[CandidateDecision] | None,
+    ) -> AnalysisInput:
         with read_session(self._factory) as session:
             revision = self._revision(session, project_id, requirement_id, revision_id)
             target = _source(project_id, requirement_id, revision_id, revision.content)
@@ -108,7 +130,9 @@ class SqlAlchemyAnalysisContextReader:
                     has_jira_links=bool(has_jira),
                 ),
             )
-            context, scope = self._select(session, target, linked_ids, material)
+            context, scope = self._select(
+                session, target, linked_ids, material, decisions=decisions
+            )
             return replace(material, context=context, context_scope=scope)
 
     def load_changes(
@@ -197,6 +221,7 @@ class SqlAlchemyAnalysisContextReader:
         material: AnalysisInput | ChangeAnalysisInput,
         reference: AnalysisSource | None = None,
         reserved_bytes: int = 0,
+        decisions: list[CandidateDecision] | None = None,
     ) -> tuple[tuple[AnalysisSource, ...], AnalysisContextScope]:
         def fits(context: tuple[AnalysisSource, ...], scope: AnalysisContextScope) -> bool:
             return self._fits is None or self._fits(
@@ -236,6 +261,7 @@ class SqlAlchemyAnalysisContextReader:
                 linked_ids,
                 reference,
                 reserved_bytes,
+                decisions=decisions,
                 fits=fits if self._fits is not None else None,
             )
         finally:

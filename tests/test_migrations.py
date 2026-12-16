@@ -30,8 +30,41 @@ def test_migrated_schema_matches_models_and_can_upgrade_again(migrated_settings)
     engine = create_database_engine(migrated_settings)
     try:
         with engine.connect() as connection:
-            assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '0017'
+            assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '0018'
             assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
+    finally:
+        engine.dispose()
+
+
+def test_context_upgrade_preserves_saved_model_and_allows_downgrade(migrated_settings):
+    if migrated_settings.database_url.startswith('sqlite:'):
+        Path(migrated_settings.database_url.removeprefix('sqlite:///')).parent.mkdir(
+            parents=True, exist_ok=True
+        )
+    engine = create_database_engine(migrated_settings)
+    config = Config()
+    config.set_main_option('script_location', str(Path(migration.__file__).with_name('migrations')))
+    try:
+        with engine.begin() as connection:
+            config.attributes['connection'] = connection
+            command.upgrade(config, '0017')
+            connection.execute(
+                text("INSERT INTO projects (id, name, description) VALUES (1, 'Test', '')")
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO analysis_settings (project_id, enabled, model) VALUES (1, true, 'custom')"
+                )
+            )
+            command.upgrade(config, '0018')
+            row = connection.execute(
+                text(
+                    'SELECT model, enabled, context_limit, context_max_bytes, glossary FROM analysis_settings'
+                )
+            ).one()
+            assert tuple(row) == ('custom', True, None, None, None)
+            command.downgrade(config, '0017')
+            assert connection.scalar(text('SELECT model FROM analysis_settings')) == 'custom'
     finally:
         engine.dispose()
 

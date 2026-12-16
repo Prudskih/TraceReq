@@ -129,6 +129,15 @@ def test_partial_context_cannot_prove_modifiability_of_the_whole_project():
     assert result.context_scope == scope
 
 
+def test_empty_context_does_not_establish_consistency():
+    request = AnalysisInput(TARGET, (), RequirementFacts(True, True, False, False))
+    report = AnalysisReport(
+        (CriterionAssessment(QualityCriterion.CONSISTENCY, AnalysisStatus.NO_PROBLEM, 'OK'),)
+    )
+    result = apply_formal_facts(request, report)
+    assert result.assessments[0].status == AnalysisStatus.INSUFFICIENT_DATA
+
+
 def test_streaming_candidates_are_bounded_by_count_and_report_total_scope():
     context, scope = AnalysisContextSelector(AnalysisContextPolicy(3)).select(
         TARGET, (source(id) for id in range(2, 10002))

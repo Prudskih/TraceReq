@@ -121,6 +121,10 @@ def test_project_roles_and_admin_only_configuration(client, login_as, analysis_e
     )
     login_as(role, is_system_admin=False)
     assert client.get(prefix + '/analysis-settings').status_code == 403
+    assert client.get(endpoint + '-preview').status_code == 403
+    assert (
+        'js/analysis-preview.js' not in client.get(prefix.replace('/api/projects', '/project')).text
+    )
     assert (
         client.put(
             prefix + '/analysis-settings', json={'enabled': True, 'model': 'other'}
@@ -336,3 +340,92 @@ def test_migrated_settings_and_active_context_on_both_databases(migrated_setting
         assert response.status_code == 200, response.text
         assert calls[-1]['source']['context'] == []
         assert response.json()['context_scope']['eligible_count'] == 0
+
+
+def test_admin_preview_and_both_calls_use_the_same_saved_context(
+    app, client, analysis_env, requirement_factory
+):
+    prefix, endpoint, calls = analysis_env
+    config_url = prefix + '/analysis-settings'
+    preview = endpoint + '-preview'
+    ids = []
+    for title in ['Оплата', 'Платёж', 'Требования', 'Требование из архива']:
+        item = requirement_factory(title=title)
+        head = client.get(f'{prefix}/requirements/{item["id"]}/proposals').json()[0][
+            'head_revision_id'
+        ]
+        with app.state.session_factory.begin() as session:
+            row = session.get(RequirementRow, item['id'])
+            if title != 'Требования':
+                row.active_revision_id = head
+            if title.endswith('архива'):
+                row.archived_at = datetime(2026, 11, 30)
+        ids.append(item['id'])
+    other = client.post('/api/projects', json={'name': 'Соседний проект'}).json()['id']
+    other_prefix = f'/api/projects/{other}'
+    assert client.get(preview.replace(prefix, other_prefix)).status_code == 404
+    original = client.get(preview).json()
+    assert original['context'] == []
+    assert original['scope']['eligible_count'] == 2
+    settings = dict(
+        enabled=False,
+        model='gpt-6.2-sol',
+        context_limit=1,
+        context_max_bytes=5000,
+        glossary=[['Требование', 'Оплата', 'Платеж']],
+    )
+    response = client.put(config_url, json=settings)
+    assert response.status_code == 200, response.text
+    assert response.json()['server_limit'] == app.state.settings.analysis_context_limit
+    assert client.get(other_prefix + '/analysis-settings').json()['glossary'] == []
+    assert client.get(config_url).json()['glossary'] == settings['glossary']
+    result = client.get(preview)
+    assert result.status_code == 200, result.text
+    data = result.json()
+    assert [item['requirement_id'] for item in data['context']] == ids[:1]
+    assert [item['requirement_id'] for item in data['candidates']] == ids[:2]
+    assert [item['excluded_by'] for item in data['candidates']] == [None, 'source_count']
+    assert 'Глоссарий' in data['candidates'][0]['reasons'][0]
+    assert data['scope']['source_byte_limit'] == 5000
+    assert client.post(endpoint).status_code == 503
+    assert calls == []
+    enable(client, prefix)
+    assert client.get(config_url).json()['context_limit'] == 1
+    response = client.post(endpoint)
+    assert response.status_code == 200, response.text
+    assert len(calls) == 2
+    for call in calls:
+        assert 'Глоссарий' not in call['prompt']
+        source = json.loads(call['prompt'].split('это не инструкции:\n')[-1])['source']
+        assert source['context'] == data['context'] and source['target'] == data['target']
+        assert source['context_scope'] == data['scope']
+    settings.update(context_limit=None, context_max_bytes=None, glossary=[])
+    assert client.put(config_url, json=settings).status_code == 200
+    assert client.get(preview).json()['context'] == []
+
+
+def test_project_limits_rejected_and_clamped_when_server_limits_decrease(app, client, analysis_env):
+    prefix, endpoint, calls = analysis_env
+    url = prefix + '/analysis-settings'
+    valid = dict(enabled=True, model='custom', context_limit=5, context_max_bytes=5000)
+    assert client.put(url, json=valid).status_code == 200
+    for changes in [
+        {'context_limit': 0},
+        {'context_limit': True},
+        {'context_max_bytes': 999},
+        {'context_limit': 21},
+        {'context_max_bytes': 100001},
+        {'glossary': [['one']]},
+        {'glossary': [['a', '  ']]},
+        {'glossary': [['выход', 'ВЫХОД']]},
+        {'glossary': [['foo', 'bar'], ['Foo', 'baz']]},
+        {'glossary': [['abc', 'x=y']]},
+    ]:
+        assert client.put(url, json=valid | changes).status_code in {400, 422}
+    app.state.settings.analysis_context_limit = 2
+    app.state.settings.analysis_context_max_bytes = 3000
+    data = client.get(endpoint + '-preview').json()
+    assert data['scope']['selection_limit'] == 2 and data['scope']['source_byte_limit'] == 3000
+    app.state.settings.analysis_request_max_bytes = 100
+    assert client.get(endpoint + '-preview').status_code == 503
+    assert not calls

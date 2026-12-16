@@ -6,11 +6,11 @@ from dataclasses import replace
 from time import monotonic
 from typing import TypeVar
 
-from tracereq.application.analysis_context import analysis_terms
 from tracereq.application.analysis_deadline import remaining_analysis_time
 from tracereq.application.git_ports import GitProvider
 from tracereq.application.jira_ports import SecretCipher
 from tracereq.application.ports import UnitOfWork
+from tracereq.application.revision_matcher import analysis_terms
 from tracereq.domain.analysis import AnalysisInput
 from tracereq.domain.change_analysis import ChangeAnalysisInput
 from tracereq.domain.errors import InvalidInput

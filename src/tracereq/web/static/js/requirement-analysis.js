@@ -18,7 +18,7 @@ window.RequirementAnalysis = (() => {
     function render(report, host, projectId) {
         if (report.context_scope) {
             const scope = report.context_scope;
-            node('p', `Контекст сравнения: ${scope.selected_count} из ${scope.eligible_count} других действующих требований. Отбор по существующим связям и совпадениям слов. Выводы ограничены этой выборкой.`, host);
+            node('p', `Контекст сравнения: ${scope.selected_count} из ${scope.eligible_count} других действующих требований. Учтены связи, ID, словоформы и глоссарий. Выводы ограничены этой выборкой.`, host);
         }
         for (const item of report.assessments) {
             const section = node('section', undefined, host);
@@ -28,7 +28,9 @@ window.RequirementAnalysis = (() => {
             if (item.recommendation) node('p', item.recommendation, section);
         }
         node('h4', 'Связанные требования', host);
-        if (!report.relations.length) node('p', 'В переданном контексте связи не выявлены.', host);
+        if (!report.relations.length) node('p', report.context_scope?.selected_count === 0
+            ? 'Нет источников для сравнения. Отсутствие дублей и противоречий не подтверждено.'
+            : 'В переданном контексте связи не выявлены.', host);
         for (const item of report.relations) {
             node('h5', `${relations[item.kind]} с #${item.requirement_id}`, host);
             node('p', item.explanation, host); quotes(item.quotes, host, projectId);
@@ -41,6 +43,7 @@ window.RequirementAnalysis = (() => {
     }
     function mount(host, requirementId, revisionId, git) {
         const projectId = window.CURRENT_PROJECT_ID;
+        const disposePreview = window.CAN_PREVIEW_ANALYSIS && window.AnalysisPreview.mount(host, projectId, requirementId, revisionId);
         const button = node('button', 'Анализировать ИИ', host); button.type = 'button'; button.className = 'btn btn-secondary';
         node('p', 'Сравнение с действующими редакциями проекта и кодом выбранных веток. Результат исчезнет при закрытии карточки или смене редакции.', host);
         const status = node('p', '', host); status.setAttribute('role', 'status');
@@ -65,7 +68,7 @@ window.RequirementAnalysis = (() => {
                 pending = false; if (!disposed) button.disabled = false;
             }
         };
-        return () => { disposed = true; controller?.abort(); host.replaceChildren(); };
+        return () => { disposed = true; controller?.abort(); if (disposePreview) disposePreview(); host.replaceChildren(); };
     }
     return {mount};
 })();

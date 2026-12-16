@@ -13,7 +13,14 @@ class SqlAlchemyAnalysisSettingsRepository:
     def get(self, project_id: int) -> AnalysisConfiguration:
         row = self._session.get(AnalysisSettingsRow, project_id)
         return (
-            AnalysisConfiguration(project_id, row.enabled, row.model)
+            AnalysisConfiguration(
+                project_id,
+                row.enabled,
+                row.model,
+                row.context_limit,
+                row.context_max_bytes,
+                tuple(tuple(group) for group in row.glossary or ()),
+            )
             if row is not None
             else AnalysisConfiguration(project_id)
         )
@@ -25,3 +32,6 @@ class SqlAlchemyAnalysisSettingsRepository:
             self._session.add(row)
         row.enabled = configuration.enabled
         row.model = configuration.model
+        row.context_limit = configuration.context_limit
+        row.context_max_bytes = configuration.context_max_bytes
+        row.glossary = [list(group) for group in configuration.glossary]

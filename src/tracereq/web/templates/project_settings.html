@@ -34,6 +34,24 @@
     <p id="analysisProjectStatus">Загрузка настроек анализа проекта…</p>
     <div class="field"><label><input id="analysisEnabled" type="checkbox"> Включить ручной анализ в проекте</label></div>
     <div class="field"><label for="analysisModel">Модель OpenAI в OpenCode</label><input id="analysisModel" required maxlength="100" pattern="[a-zA-Z0-9][a-zA-Z0-9._\x2D]*"></div>
+    <fieldset class="trq-context-settings">
+      <legend>Контекст требований</legend>
+      <p id="analysisLimits"></p>
+      <div class="field">
+        <label for="analysisLimit">Других требований в запросе</label>
+        <input type="number" id="analysisLimit" min="1" step="1" aria-describedby="analysisLimits">
+      </div>
+      <div class="field">
+        <label for="analysisBytes">Бюджет редакций в байтах UTF-8</label>
+        <input type="number" id="analysisBytes" min="1000" step="1" aria-describedby="analysisLimits">
+      </div>
+      <div class="field">
+        <label for="analysisGlossary">Глоссарий проекта</label>
+        <p id="analysisGlossaryHelp">Одна группа синонимов в строке, от 2 до 10 терминов через знак «=». До 100 групп. Глоссарий используется при поиске и не отправляется модели.</p>
+        <textarea id="analysisGlossary" rows="5" aria-describedby="analysisGlossaryHelp" placeholder="тайм-аут сеанса = выход при простое"></textarea>
+      </div>
+      <p>Сохраните настройки и откройте «Анализ ИИ» в карточке нужной редакции. Предпросмотр работает даже при выключенном анализе и не обращается к OpenCode.</p>
+    </fieldset>
     <p id="analysisSettingsStatus" role="status"></p>
     <button type="button" class="btn btn-secondary" id="analysisSettingsRetry" hidden>Повторить загрузку настроек ИИ</button>
     <button id="analysisSettingsSave" class="btn btn-primary" type="submit" disabled>Сохранить настройки ИИ</button>

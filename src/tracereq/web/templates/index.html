@@ -86,6 +86,7 @@
         window.INITIAL_REQUIREMENT_ID = {{ requirement_id|default(none)|tojson }};
         window.CURRENT_PROJECT_PERMISSIONS = {{ permissions|list|tojson }};
         window.CURRENT_USER_ID = {{ principal.user.id }};
+        window.CAN_PREVIEW_ANALYSIS = {{ principal.session.is_system_admin|tojson }};
     </script>
     <script src="{{ static_url(request, 'js/main.js') }}"></script>
     <script src="{{ static_url(request, 'js/traceability-matrix.js') }}"></script>
@@ -99,6 +100,7 @@
     <script src="{{ static_url(request, 'js/jira-tasks.js') }}"></script>
     <script src="{{ static_url(request, 'js/escalations.js') }}"></script>
     <script src="{{ static_url(request, 'js/analysis-git.js') }}"></script>
+    {% if principal.session.is_system_admin %}<script src="{{ static_url(request, 'js/analysis-preview.js') }}"></script>{% endif %}
     <script src="{{ static_url(request, 'js/requirement-analysis.js') }}"></script>
     <script src="{{ static_url(request, 'js/requirement-change-analysis.js') }}"></script>
     <script src="{{ static_url(request, 'js/requirement-versions.js') }}"></script>

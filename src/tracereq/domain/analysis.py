@@ -52,6 +52,9 @@ class AnalysisConfiguration:
     project_id: int
     enabled: bool = False
     model: str = DEFAULT_ANALYSIS_MODEL
+    context_limit: int | None = None
+    context_max_bytes: int | None = None
+    glossary: tuple[tuple[str, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +97,7 @@ class AnalysisContextScope:
     selected_count: int
     selection_limit: int
     source_byte_limit: int
-    method: str = 'links_and_lexical_overlap'
+    method: str = 'links_ids_stems_glossary'
 
     @property
     def is_complete(self) -> bool:
@@ -212,7 +215,7 @@ def validate_analysis_report(request: AnalysisInput, report: AnalysisReport) -> 
         if not finding.explanation.strip():
             raise InvalidInput('Связь требований должна содержать объяснение')
         cited = {(quote.requirement_id, quote.revision_id) for quote in finding.quotes}
-        if not {target, related} <= cited:
+        if {target, related} != cited:
             raise InvalidInput('Связь требований должна подтверждаться фрагментами обеих сторон')
         quotes.extend(finding.quotes)
     validate_analysis_quotes(request.target.project_id, request.sources, quotes)
@@ -242,6 +245,19 @@ def apply_formal_facts(request: AnalysisInput, report: AnalysisReport) -> Analys
         ),
     )
     assessments = list(report.assessments)
+    if not request.context:
+        assessments = [
+            CriterionAssessment(
+                item.criterion,
+                AnalysisStatus.INSUFFICIENT_DATA,
+                'Для проверки согласованности нет других редакций в контексте.',
+                recommendation='Проверьте действующие редакции, связи и ограничения отбора.',
+            )
+            if item.criterion == QualityCriterion.CONSISTENCY
+            and item.status == AnalysisStatus.NO_PROBLEM
+            else item
+            for item in assessments
+        ]
     if request.context_scope is not None and not request.context_scope.is_complete:
         assessments = [
             CriterionAssessment(

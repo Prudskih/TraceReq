@@ -292,3 +292,14 @@
     .trq-app .filters-bar { align-items: stretch; }
     .trq-requirement-search { min-width: 0; }
 }
+
+.trq-context-settings { min-width: 0; margin: 18px 0; padding: 14px; border: 1px solid #cfdeea; }
+.trq-context-settings legend { padding: 0 6px; font-weight: 600; }
+.trq-context-settings textarea { width: 100%; resize: vertical; }
+.trq-analysis-preview { margin: 12px 0; overflow-wrap: anywhere; }
+.trq-analysis-preview ol { padding-left: 20px; }
+.trq-analysis-preview li, .trq-analysis-preview details { padding: 6px 0; }
+.trq-analysis-preview details p { white-space: pre-wrap; }
+.trq-analysis-preview a { color: #145a95; }
+.trq-analysis-preview strong { color: #805516; }
+.trq-analysis-preview .btn { white-space: normal; }
