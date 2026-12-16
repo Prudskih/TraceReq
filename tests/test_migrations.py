@@ -30,8 +30,65 @@ def test_migrated_schema_matches_models_and_can_upgrade_again(migrated_settings)
     engine = create_database_engine(migrated_settings)
     try:
         with engine.connect() as connection:
-            assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '0018'
+            assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '0019'
             assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
+    finally:
+        engine.dispose()
+
+
+def test_traceability_indexes_are_reversible_without_changing_links_or_history(migrated_settings):
+    upgrade_database(migrated_settings)
+    engine = create_database_engine(migrated_settings)
+    config = Config()
+    config.set_main_option('script_location', str(Path(migration.__file__).with_name('migrations')))
+    expected = {
+        ('links', 'source_requirement_id'),
+        ('links', 'target_requirement_id'),
+        ('requirement_history', 'requirement_id'),
+    }
+
+    def indexed_columns(connection):
+        inspector = inspect(connection)
+        return {
+            (table, index['column_names'][0])
+            for table in ('links', 'requirement_history')
+            for index in inspector.get_indexes(table)
+            if len(index['column_names']) == 1
+        }
+
+    try:
+        with engine.begin() as connection:
+            config.attributes['connection'] = connection
+            connection.execute(
+                text("INSERT INTO projects (id, name, description) VALUES (1, 'P', '')")
+            )
+            connection.execute(
+                text(
+                    'INSERT INTO requirements (id, project_id, title, requirement_type) '
+                    "VALUES (1, 1, 'A', 'BUSINESS'), (2, 1, 'B', 'BUSINESS')"
+                )
+            )
+            connection.execute(
+                text(
+                    'INSERT INTO links (id, source_requirement_id, target_requirement_id, link_type) '
+                    "VALUES (1, 1, 2, 'DEPENDS_ON')"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO requirement_history (id, requirement_id, changed_by) VALUES (1, 1, 'Editor')"
+                )
+            )
+            command.downgrade(config, '0018')
+            assert expected.isdisjoint(indexed_columns(connection))
+            command.upgrade(config, '0019')
+            assert expected <= indexed_columns(connection)
+            assert connection.execute(
+                text('SELECT source_requirement_id, target_requirement_id FROM links')
+            ).one() == (1, 2)
+            assert connection.execute(
+                text('SELECT requirement_id, changed_by FROM requirement_history')
+            ).one() == (1, 'Editor')
     finally:
         engine.dispose()
 
