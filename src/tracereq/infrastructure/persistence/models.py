@@ -307,10 +307,10 @@ class LinkRow(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     source_requirement_id: Mapped[int] = mapped_column(
-        ForeignKey('requirements.id'), nullable=False
+        ForeignKey('requirements.id'), nullable=False, index=True
     )
     target_requirement_id: Mapped[int] = mapped_column(
-        ForeignKey('requirements.id'), nullable=False
+        ForeignKey('requirements.id'), nullable=False, index=True
     )
     link_type: Mapped[LinkType] = mapped_column(Enum(LinkType), nullable=False)
     link_type_id: Mapped[int | None] = mapped_column(ForeignKey('link_type_entries.id'))
@@ -357,7 +357,9 @@ class HistoryRow(Base):
     __tablename__ = 'requirement_history'
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    requirement_id: Mapped[int] = mapped_column(ForeignKey('requirements.id'), nullable=False)
+    requirement_id: Mapped[int] = mapped_column(
+        ForeignKey('requirements.id'), nullable=False, index=True
+    )
     changed_by: Mapped[str | None] = mapped_column(String(200))
     changed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey('users.id'))
     changed_at: Mapped[datetime | None] = mapped_column(DateTime, default=utc_now)
