@@ -9,6 +9,8 @@ from tracereq.application.revision_matcher import Match, RevisionMatcher, valida
 from tracereq.domain.analysis import AnalysisContextScope, AnalysisSource, AnalysisUnavailable
 from tracereq.domain.errors import InvalidInput
 
+_RELOAD_BATCH = 32
+
 
 @dataclass(frozen=True, slots=True)
 class CandidateDecision:
@@ -25,6 +27,39 @@ class ContextPreview:
     context: tuple[AnalysisSource, ...]
     scope: AnalysisContextScope
     candidates: tuple[CandidateDecision, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _RankedCandidate:
+    requirement_id: int
+    revision_id: int
+    match: Match
+    size: int
+    title: str
+    # One-shot in-memory iterables have no snapshot from which to reload the text.
+    source: AnalysisSource | None
+
+    def resolve(self, project_id: int, batch: dict[int, AnalysisSource]) -> AnalysisSource:
+        if self.source is not None:
+            return self.source
+        source = batch.get(self.revision_id)
+        if source is None or (source.project_id, source.requirement_id, source.revision_id) != (
+            project_id,
+            self.requirement_id,
+            self.revision_id,
+        ):
+            raise InvalidInput('Редакция не соответствует снимку контекста')
+        return source
+
+    def sort_key(self) -> tuple[bool, bool, int, float, int, int]:
+        return (
+            not self.match.linked,
+            not self.match.identifier,
+            -len(self.match.synonyms),
+            -self.match.score,
+            self.requirement_id,
+            self.revision_id,
+        )
 
 
 def _size(source: AnalysisSource) -> int:
@@ -62,6 +97,7 @@ class AnalysisContextSelector:
         *,
         decisions: list[CandidateDecision] | None = None,
         fits: Callable[[tuple[AnalysisSource, ...], AnalysisContextScope], bool] | None = None,
+        load_sources: Callable[[list[int]], dict[int, AnalysisSource]] | None = None,
     ) -> tuple[tuple[AnalysisSource, ...], AnalysisContextScope]:
         if reserved_bytes < 0:
             raise ValueError('Резерв размера контекста не может быть отрицательным')
@@ -72,8 +108,77 @@ class AnalysisContextSelector:
             remaining -= _size(reference)
         if remaining < 0:
             raise AnalysisUnavailable('Выбранная редакция превышает предел контекста анализа.')
+        ranked, scope = self._rank(
+            target,
+            candidates,
+            linked_ids,
+            reference,
+            remaining,
+            preview=decisions is not None,
+            keep_sources=load_sources is None,
+        )
+        if fits is not None and not fits((), scope):
+            raise AnalysisUnavailable('Исходные редакции и инструкции превышают бюджет запроса ИИ.')
+        selected: tuple[AnalysisSource, ...] = ()
+        batch: dict[int, AnalysisSource] = {}
+        for index, candidate in enumerate(ranked):
+            remaining_analysis_time()
+            excluded = None
+            if len(selected) == self._policy.max_requirements:
+                if decisions is None:
+                    break
+                excluded = 'source_count'
+            elif candidate.size > remaining:
+                excluded = 'source_bytes'
+            else:
+                if load_sources is not None and candidate.revision_id not in batch:
+                    # Refill after budget rejections without a query per rejected revision.
+                    limit = (
+                        _RELOAD_BATCH
+                        if batch
+                        else min(_RELOAD_BATCH, self._policy.max_requirements)
+                    )
+                    batch = load_sources(
+                        [
+                            item.revision_id
+                            for item in ranked[index : index + limit]
+                            if item.size <= remaining
+                        ]
+                    )
+                    remaining_analysis_time()
+                proposed = (*selected, candidate.resolve(target.project_id, batch))
+                if fits is not None and not fits(
+                    proposed, replace(scope, selected_count=len(proposed))
+                ):
+                    excluded = 'request_bytes'
+                else:
+                    selected = proposed
+                    remaining -= candidate.size
+            if decisions is not None:
+                decisions.append(
+                    CandidateDecision(
+                        candidate.requirement_id,
+                        candidate.revision_id,
+                        candidate.title,
+                        candidate.match.reasons,
+                        excluded,
+                    )
+                )
+        return selected, replace(scope, selected_count=len(selected))
+
+    def _rank(
+        self,
+        target: AnalysisSource,
+        candidates: Iterable[AnalysisSource],
+        linked_ids: frozenset[int],
+        reference: AnalysisSource | None,
+        remaining: int,
+        *,
+        preview: bool,
+        keep_sources: bool,
+    ) -> tuple[list[_RankedCandidate], AnalysisContextScope]:
         matcher = RevisionMatcher(target, reference, self._policy.glossary)
-        ranked: list[tuple[AnalysisSource, Match, int]] = []
+        ranked: list[_RankedCandidate] = []
         eligible = matching = 0
         for source in candidates:
             remaining_analysis_time()
@@ -87,46 +192,16 @@ class AnalysisContextSelector:
                 continue
             matching += 1
             size = _size(source)
-            if size <= remaining or decisions is not None:
-                ranked.append((source, match, size))
-        scope = self.scope(eligible, matching)
-        if fits is not None and not fits((), scope):
-            raise AnalysisUnavailable('Исходные редакции и инструкции превышают бюджет запроса ИИ.')
-        selected: tuple[AnalysisSource, ...] = ()
-        ranked.sort(
-            key=lambda row: (
-                not row[1].linked,
-                not row[1].identifier,
-                -len(row[1].synonyms),
-                -row[1].score,
-                row[0].requirement_id,
-                row[0].revision_id,
-            )
-        )
-        for source, match, size in ranked:
-            remaining_analysis_time()
-            excluded = None
-            if len(selected) == self._policy.max_requirements:
-                if decisions is None:
-                    break
-                excluded = 'source_count'
-            elif size > remaining:
-                excluded = 'source_bytes'
-            elif fits is not None and not fits(
-                (*selected, source), replace(scope, selected_count=len(selected) + 1)
-            ):
-                excluded = 'request_bytes'
-            else:
-                selected = (*selected, source)
-                remaining -= size
-            if decisions is not None:
-                decisions.append(
-                    CandidateDecision(
+            if size <= remaining or preview:
+                ranked.append(
+                    _RankedCandidate(
                         source.requirement_id,
                         source.revision_id,
-                        source.title,
-                        match.reasons,
-                        excluded,
+                        match,
+                        size,
+                        source.title if preview else '',
+                        source if keep_sources else None,
                     )
                 )
-        return selected, replace(scope, selected_count=len(selected))
+        ranked.sort(key=_RankedCandidate.sort_key)
+        return ranked, self.scope(eligible, matching)
