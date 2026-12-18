@@ -137,6 +137,10 @@ class UnitOfWork(Protocol):
     git: GitRepositoryStore
     jira: JiraRepository
 
+    def read_snapshot(self) -> AbstractContextManager[None]:
+        """Read across repositories in one snapshot after ending any prior transaction."""
+        ...
+
     def matrix_area(
         self,
         project_id: int,

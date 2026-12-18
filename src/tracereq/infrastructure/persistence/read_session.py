@@ -9,7 +9,16 @@ from sqlalchemy.orm import Session, sessionmaker
 
 @contextmanager
 def read_session(factory: sessionmaker[Session]) -> Iterator[Session]:
-    with factory() as session:
+    with factory() as session, read_snapshot(session):
+        yield session
+
+
+@contextmanager
+def read_snapshot(session: Session) -> Iterator[None]:
+    """Open a consistent snapshot before the first read on an idle session."""
+    if session.in_transaction():
+        raise RuntimeError('A read snapshot requires a fresh transaction')
+    try:
         bind = session.get_bind()
         if bind.dialect.name == 'postgresql':
             session.connection(execution_options={'isolation_level': 'REPEATABLE READ'})
@@ -19,7 +28,6 @@ def read_session(factory: sessionmaker[Session]) -> Iterator[Session]:
             assert isinstance(raw, Connection)
             if not raw.in_transaction:
                 connection.exec_driver_sql('BEGIN')
-        try:
-            yield session
-        finally:
-            session.rollback()
+        yield
+    finally:
+        session.rollback()

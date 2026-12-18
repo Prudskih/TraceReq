@@ -30,12 +30,13 @@ class SqlAlchemyLinkRepository:
                 .join(source, source.id == LinkRow.source_requirement_id)
                 .join(target, target.id == LinkRow.target_requirement_id)
                 .where(
+                    source.project_id == target.project_id,
                     source.archived_at.is_(None),
                     target.archived_at.is_(None),
                     or_(
                         LinkRow.source_requirement_id.in_(requirement_ids),
                         LinkRow.target_requirement_id.in_(requirement_ids),
-                    )
+                    ),
                 )
                 .order_by(LinkRow.id)
             )

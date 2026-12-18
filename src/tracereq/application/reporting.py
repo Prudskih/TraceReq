@@ -1,5 +1,7 @@
 """Подготовка данных трассировки и передача их файловому адаптеру."""
 
+from contextlib import AbstractContextManager
+
 from tracereq.application.authorization import AuthorizationService
 from tracereq.application.ports import ExportArtifact, ReportExporter, UnitOfWork
 from tracereq.domain.access import Permission
@@ -16,14 +18,19 @@ class ReportService:
         self._exporter = exporter
         self._access = access
 
-    def report(self, project_id: int) -> TraceabilityReport:
+    def _project_snapshot(self, project_id: int) -> AbstractContextManager[None]:
         self._access.require(project_id, Permission.VIEW_PROJECT)
-        if self._uow.projects.get(project_id) is None:
-            raise NotFound('Project not found')
-        return TraceabilityReport(
-            self._uow.requirements.list(project_id),
-            self._uow.links.list_for_project(project_id),
-        )
+        self._uow.rollback()
+        return self._uow.read_snapshot()
+
+    def report(self, project_id: int) -> TraceabilityReport:
+        with self._project_snapshot(project_id):
+            if self._uow.projects.get(project_id) is None:
+                raise NotFound('Project not found')
+            return TraceabilityReport(
+                self._uow.requirements.list(project_id),
+                self._uow.links.list_for_project(project_id),
+            )
 
     def export_matrix(self, project_id: int) -> ExportArtifact:
         self._access.require(project_id, Permission.EXPORT_MATRIX)
@@ -41,11 +48,15 @@ class ReportService:
     def graph(
         self, project_id: int, requirement_id: int | None, full: bool
     ) -> tuple[list[GraphNode], list[Link]]:
-        self._access.require(project_id, Permission.VIEW_PROJECT)
-        if full:
-            return self._uow.requirements.graph_nodes(project_id), self._uow.links.list_for_project(
-                project_id
-            )
+        with self._project_snapshot(project_id):
+            if full:
+                nodes = self._uow.requirements.graph_nodes(project_id)
+                return nodes, self._uow.links.list_for_project(project_id)
+            return self._local_graph(project_id, requirement_id)
+
+    def _local_graph(
+        self, project_id: int, requirement_id: int | None
+    ) -> tuple[list[GraphNode], list[Link]]:
         first = self._uow.requirements.graph_nodes(
             project_id, [requirement_id] if requirement_id is not None else None, limit=1
         )
