@@ -114,3 +114,44 @@ def test_glossary_uses_project_specific_spelling(value):
         source(1, 'Тайм-аут сеанса'), [source(2, 'Выход при простое')], decisions=decisions
     )
     assert decisions[0].reasons == ('Глоссарий · тайм-аут сеанса',)
+
+
+def test_live_benchmark_records_only_metrics_and_supports_legacy_quotes(monkeypatch):
+    import json
+    from io import StringIO
+    from types import SimpleNamespace
+
+    from tracereq.application.analysis_timing import analysis_stage, record_generation
+    from tracereq.infrastructure.opencode_transport import OpenCodeAnalysisConfig
+
+    benchmark = run_path(str(Path(__file__).parents[1] / 'tools' / 'benchmark_analysis.py'))
+
+    def analyze(self, request):
+        for stage in ('analyzer', 'reviewer'):
+            with analysis_stage(stage):
+                record_generation('PRIVATE', 'PRIVATE', 100, (10, 5))
+        relation = SimpleNamespace(requirement_id=1, kind='duplicate', quotes=['PRIVATE'])
+        return SimpleNamespace(relations=[relation], summary='PRIVATE')
+
+    for name in ('ReviewedRequirementAnalyzer', 'ReviewedChangeAnalyzer'):
+        monkeypatch.setattr(benchmark[name], 'analyze', analyze)
+    config = OpenCodeAnalysisConfig(base_url='http://localhost:4096')
+    output = StringIO()
+    benchmark['live'](config, 'retrieval', output, only=[1])
+    benchmark['live'](config, 'changes', output)
+    assert 'PRIVATE' not in output.getvalue()
+    records = [json.loads(line) for line in output.getvalue().splitlines()]
+    assert [r['id'] for r in records] == [1, 0]
+    assert all(r['calls'] == {'context': 1, 'analyzer': 1, 'reviewer': 1} for r in records)
+    summary = benchmark['summarize'](records)
+    assert summary['hits']['duplicate'] == [1]
+    assert summary['validated_relation_quotes'] == 1
+    for kind in ('requirement', 'changes'):
+        assert summary['tokens_per_report'][kind]['gateway']['median'] == 30
+    legacy = dict(
+        id=1,
+        expected='duplicate',
+        seconds=1,
+        findings=[dict(requirement_id=1, kind='duplicate', quotes=['a', 'b'])],
+    )
+    assert benchmark['summarize']([legacy])['validated_relation_quotes'] == 2
