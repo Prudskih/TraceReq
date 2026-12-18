@@ -15,7 +15,7 @@ from tracereq.domain.jira import JiraUnavailable
 logger = logging.getLogger(__name__)
 
 
-async def application_error(_request: Request, exc: ApplicationError) -> JSONResponse:
+def application_status(exc: ApplicationError) -> int:
     if isinstance(exc, AnalysisTimedOut):
         status = 504
     elif isinstance(exc, (GitUnavailable, JiraUnavailable, AnalysisUnavailable)):
@@ -32,7 +32,11 @@ async def application_error(_request: Request, exc: ApplicationError) -> JSONRes
         status = 400
     else:
         status = 500
-    return JSONResponse({'error': str(exc)}, status_code=status)
+    return status
+
+
+async def application_error(_request: Request, exc: ApplicationError) -> JSONResponse:
+    return JSONResponse({'error': str(exc)}, status_code=application_status(exc))
 
 
 async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:

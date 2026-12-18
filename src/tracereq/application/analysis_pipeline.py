@@ -2,6 +2,7 @@
 
 from tracereq.application.analysis_deadline import remaining_analysis_time
 from tracereq.application.analysis_ports import AnalysisReviewer, RequirementAnalyzer
+from tracereq.application.analysis_timing import analysis_stage
 from tracereq.application.change_analysis_ports import ChangeAnalyzer, ChangeReviewer
 from tracereq.domain.analysis import (
     AnalysisInput,
@@ -39,11 +40,14 @@ class ReviewedRequirementAnalyzer:
     def analyze(self, request: AnalysisInput) -> AnalysisReport:
         validate_analysis_quotes(request.target.project_id, request.sources, ())
         remaining_analysis_time()
-        preliminary = self._analyzer.analyze(request)
+        with analysis_stage('analyzer'):
+            preliminary = self._analyzer.analyze(request)
         remaining_analysis_time()
         candidate = _checked(request, preliminary)
         remaining_analysis_time()
-        return _checked(request, self._reviewer.review(request, candidate))
+        with analysis_stage('reviewer'):
+            reviewed = self._reviewer.review(request, candidate)
+        return _checked(request, reviewed)
 
 
 def _checked_change(
@@ -65,8 +69,11 @@ class ReviewedChangeAnalyzer:
     def analyze(self, request: ChangeAnalysisInput) -> ChangeAnalysisReport:
         validate_change_input(request)
         remaining_analysis_time()
-        preliminary = self._analyzer.analyze(request)
+        with analysis_stage('analyzer'):
+            preliminary = self._analyzer.analyze(request)
         remaining_analysis_time()
         candidate = _checked_change(request, preliminary)
         remaining_analysis_time()
-        return _checked_change(request, self._reviewer.review(request, candidate))
+        with analysis_stage('reviewer'):
+            reviewed = self._reviewer.review(request, candidate)
+        return _checked_change(request, reviewed)

@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from tracereq.application.analysis_deadline import remaining_analysis_time
 from tracereq.application.analysis_ports import AnalysisContextReader, RequirementAnalyzer
+from tracereq.application.analysis_timing import analysis_stage
 from tracereq.application.authorization import AuthorizationService
 from tracereq.application.git_analysis import GitAnalysisContext
 from tracereq.application.ports import UnitOfWork
@@ -40,7 +41,8 @@ class AnalysisService:
         # Read-only scenario: free the authorization connection before loading
         # a consistent context and before any external call.
         self._uow.rollback()
-        request = self._context.load(project_id, requirement_id, revision_id)
+        with analysis_stage('context'):
+            request = self._context.load(project_id, requirement_id, revision_id)
         if (
             request.target.project_id,
             request.target.requirement_id,

@@ -7,6 +7,7 @@ from time import monotonic
 from urllib.parse import quote
 
 from tracereq.application.analysis_deadline import remaining_analysis_time
+from tracereq.application.analysis_timing import analysis_stage
 from tracereq.application.authorization import AuthorizationService
 from tracereq.application.jira_ports import JiraProvider, SecretCipher
 from tracereq.application.ports import UnitOfWork
@@ -113,7 +114,9 @@ class JiraService:
             grant = self._uow.jira.grant(connection.grant_id, lock=True)
             remaining_analysis_time()
             if grant.expires_at <= now() + margin:
-                tokens = self._provider.refresh(self._cipher.decrypt(grant.refresh))
+                refresh_token = self._cipher.decrypt(grant.refresh)
+                with analysis_stage('jira'):
+                    tokens = self._provider.refresh(refresh_token)
                 self._uow.jira.update_grant(grant.id, self._encrypted(tokens))
                 self._uow.commit()  # Persist rotation before any later operation can fail.
                 return tokens.access
@@ -161,9 +164,10 @@ class JiraService:
             issue = None
             if token is not None and monotonic() < deadline:
                 try:
-                    candidate = self._provider.issue(
-                        token, connection.remote.cloud_id, binding.issue_id
-                    )
+                    with analysis_stage('jira'):
+                        candidate = self._provider.issue(
+                            token, connection.remote.cloud_id, binding.issue_id
+                        )
                     if (
                         candidate.id == binding.issue_id
                         and candidate.project_id == connection.remote.project_id

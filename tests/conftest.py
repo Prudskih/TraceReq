@@ -1,3 +1,4 @@
+import json
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -39,6 +40,21 @@ def migrated_settings(request, tmp_path):
         with engine.begin() as connection:
             connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         engine.dispose()
+
+
+@pytest.fixture
+def analysis_events(caplog):
+    logger = 'tracereq.web.analysis_execution'
+    caplog.set_level('INFO', logger=logger)
+
+    def events():
+        return [
+            json.loads(record.getMessage().removeprefix('analysis_timing '))
+            for record in caplog.records
+            if record.name == logger and record.getMessage().startswith('analysis_timing ')
+        ]
+
+    return events
 
 
 @pytest.fixture

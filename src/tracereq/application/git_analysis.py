@@ -7,6 +7,7 @@ from time import monotonic
 from typing import TypeVar
 
 from tracereq.application.analysis_deadline import remaining_analysis_time
+from tracereq.application.analysis_timing import analysis_stage
 from tracereq.application.git_ports import GitProvider
 from tracereq.application.jira_ports import SecretCipher
 from tracereq.application.ports import UnitOfWork
@@ -91,7 +92,10 @@ class GitAnalysisContext:
                     if repository.encrypted_token
                     else None
                 )
-                snapshot = self._provider.snapshot(repository, token, branch, path_score, timeout)
+                with analysis_stage('git'):
+                    snapshot = self._provider.snapshot(
+                        repository, token, branch, path_score, timeout
+                    )
             except GitUnavailable:
                 scopes.append(
                     GitRepositoryScope(
