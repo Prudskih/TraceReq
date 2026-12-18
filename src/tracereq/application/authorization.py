@@ -1,12 +1,20 @@
 """Единые правила доступа для прикладных сценариев и отображения возможностей UI."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from tracereq.application.ports import UnitOfWork
 from tracereq.domain.access import Membership, Permission, ProjectRole, permissions_for_roles
 from tracereq.domain.entities import Project
 from tracereq.domain.errors import Forbidden, NotFound
 from tracereq.domain.identity import Principal, User
+
+
+@dataclass(frozen=True, slots=True)
+class ProjectAccess:
+    project: Project
+    roles: frozenset[ProjectRole]
+    permissions: frozenset[Permission]
 
 
 class AuthorizationService:
@@ -29,9 +37,11 @@ class AuthorizationService:
         if not self.is_system_admin:
             raise Forbidden('Действие доступно только системному администратору')
 
-    def _member_permissions(self, membership: Membership) -> frozenset[Permission]:
-        roles = membership.roles or frozenset({ProjectRole.TEAM_MEMBER})
-        return permissions_for_roles(roles)
+    @staticmethod
+    def _roles(membership: Membership | None) -> frozenset[ProjectRole]:
+        if membership is None:
+            return frozenset()
+        return membership.roles or frozenset({ProjectRole.TEAM_MEMBER})
 
     def permissions(self, project_id: int) -> frozenset[Permission]:
         if self.is_system_admin:
@@ -42,7 +52,7 @@ class AuthorizationService:
         if membership is None:
             # A direct URL must not disclose a project outside the user's membership.
             raise NotFound('Project not found')
-        return self._member_permissions(membership)
+        return permissions_for_roles(self._roles(membership))
 
     def require(self, project_id: int, permission: Permission) -> None:
         if permission not in self.permissions(project_id):
@@ -62,36 +72,27 @@ class AuthorizationService:
 
     def project_roles(self, project_id: int) -> frozenset[ProjectRole]:
         self.require(project_id, Permission.VIEW_PROJECT)
-        member = self._uow.memberships.get(project_id, self.actor.id)
-        if member is None:
-            return frozenset()
-        return member.roles or frozenset({ProjectRole.TEAM_MEMBER})
+        return self._roles(self._uow.memberships.get(project_id, self.actor.id))
 
-    def roles_for_projects(self, projects: Sequence[Project]) -> dict[int, frozenset[ProjectRole]]:
-        visible = self.permissions_for_projects(projects)
+    def projects_with_access(self, projects: Sequence[Project]) -> list[ProjectAccess]:
         memberships = {
             item.project_id: item for item in self._uow.memberships.list_for_user(self.actor.id)
         }
-        return {
-            project.id: (
-                memberships[project.id].roles or frozenset({ProjectRole.TEAM_MEMBER})
-                if project.id in memberships
-                else frozenset()
+        visible = []
+        for project in projects:
+            membership = memberships.get(project.id)
+            if membership is None and not self.is_system_admin:
+                continue
+            roles = self._roles(membership)
+            permissions = (
+                frozenset(Permission) if self.is_system_admin else permissions_for_roles(roles)
             )
-            for project in projects
-            if project.id in visible
-        }
+            visible.append(ProjectAccess(project, roles, permissions))
+        return visible
 
     def permissions_for_projects(
         self, projects: Sequence[Project]
     ) -> dict[int, frozenset[Permission]]:
         if self.is_system_admin:
             return {project.id: frozenset(Permission) for project in projects}
-        memberships = {
-            item.project_id: item for item in self._uow.memberships.list_for_user(self.actor.id)
-        }
-        return {
-            project.id: self._member_permissions(memberships[project.id])
-            for project in projects
-            if project.id in memberships
-        }
+        return {item.project.id: item.permissions for item in self.projects_with_access(projects)}

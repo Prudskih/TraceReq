@@ -2,10 +2,10 @@
 
 from collections.abc import Sequence
 
-from tracereq.application.authorization import AuthorizationService
+from tracereq.application.authorization import AuthorizationService, ProjectAccess
 from tracereq.application.commands import CreateProject, UpdateProject
 from tracereq.application.ports import UnitOfWork
-from tracereq.domain.access import Permission, ProjectRole
+from tracereq.domain.access import Permission
 from tracereq.domain.entities import Project
 from tracereq.domain.errors import Forbidden, NotFound
 
@@ -22,6 +22,9 @@ class ProjectService:
             raise NotFound('Project not found')
         return project
 
+    def list_with_access(self) -> list[ProjectAccess]:
+        return self._access.projects_with_access(self.list())
+
     def list(self) -> list[Project]:
         if self._access.is_system_admin:
             return self._uow.projects.list()
@@ -29,9 +32,6 @@ class ProjectService:
 
     def permissions_for(self, projects: Sequence[Project]) -> dict[int, frozenset[Permission]]:
         return self._access.permissions_for_projects(projects)
-
-    def roles_for(self, projects: Sequence[Project]) -> dict[int, frozenset[ProjectRole]]:
-        return self._access.roles_for_projects(projects)
 
     def create(self, command: CreateProject) -> Project:
         if not self._access.can_create_projects():
