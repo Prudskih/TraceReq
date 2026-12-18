@@ -110,3 +110,43 @@ def test_summary_counts_only_slot_conflicts_and_separates_incomplete_runs():
             'mean_stage_ms_per_success': {'context': 4},
         }
     )
+
+
+def test_usage_summary_separates_estimates_and_skips_unfinished_reports():
+    from runpy import run_path
+
+    summarize = run_path(str(Path(__file__).parents[1] / 'tools' / 'summarize_analysis.py'))[
+        'summarize'
+    ]
+
+    def line(method, count, status=200):
+        metrics = dict(
+            method=method,
+            input_tokens=count,
+            output_tokens=2,
+            input_bytes=10,
+            output_bytes=4,
+            request_bytes=24,
+        )
+        event = dict(
+            kind='changes',
+            status=status,
+            total_ms=2,
+            stages_ms={},
+            usage={'analyzer': metrics, 'reviewer': metrics},
+        )
+        return 'analysis_timing ' + json.dumps(event)
+
+    result = summarize(
+        [
+            line('gateway', 3),
+            line('gateway', 5),
+            line('gateway', 50, 503),
+            line('estimated_chars_div_3_ceil', 8),
+        ]
+    )
+    groups = result['changes']['usage_by_method']
+    assert groups['gateway']['reports'] == 2
+    assert groups['gateway']['mean_per_report']['tokens'] == 12
+    assert groups['gateway']['mean_per_report']['reviewer_input_tokens'] == 4
+    assert groups['estimated_chars_div_3_ceil']['mean_per_report']['tokens'] == 20

@@ -7,6 +7,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from tracereq.application.analysis_deadline import remaining_analysis_time
+from tracereq.application.analysis_timing import record_generation
 from tracereq.domain.analysis import (
     DEFAULT_ANALYSIS_MODEL,
     AnalysisResultRejected,
@@ -62,9 +63,16 @@ class OpenCodeAnalysisConfig(BaseModel):
         return value.rstrip('/')
 
 
+class _Usage(BaseModel):
+    model_config = ConfigDict(strict=True)
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+
+
 class _TextData(BaseModel):
     model_config = ConfigDict(extra='forbid', strict=True)
     text: str
+    usage: _Usage | None = None
 
 
 class _TextResponse(BaseModel):
@@ -142,7 +150,11 @@ class OpenCodeTextGenerator:
         if len(body) > config.max_input_bytes:
             raise AnalysisUnavailable('Контекст превышает бюджет запроса ИИ.')
         try:
-            return asyncio.run(self._generate(body))
+            result = asyncio.run(self._generate(body))
+            usage = result.usage
+            counts = (usage.input_tokens, usage.output_tokens) if usage else None
+            record_generation(prompt, result.text, len(body), counts)
+            return result.text
         except (TimeoutError, httpx.TimeoutException):
             raise AnalysisTimedOut(
                 'Время ожидания ответа OpenCode истекло. Повторите запуск.'
@@ -154,7 +166,7 @@ class OpenCodeTextGenerator:
         except ValueError:
             raise AnalysisResultRejected('OpenCode вернул некорректный ответ генерации.') from None
 
-    async def _generate(self, body: bytes) -> str:
+    async def _generate(self, body: bytes) -> _TextData:
         config = self._config
         remaining = remaining_analysis_time()
         timeout = (
@@ -183,7 +195,7 @@ class OpenCodeTextGenerator:
                     if 'content-type' in response.headers and not self._is_json(response):
                         raise AnalysisUnavailable(_ROUTE_ERROR)
                     data = await self._read(response, config.max_response_bytes)
-                    return _TextResponse.model_validate_json(data).data.text
+                    return _TextResponse.model_validate_json(data).data
         raise AnalysisUnavailable(_ROUTE_ERROR)
 
     @staticmethod

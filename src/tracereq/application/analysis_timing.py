@@ -20,6 +20,7 @@ class AnalysisTiming:
         self._lock = Lock()
         self._calls: Counter[Stage] = Counter()
         self._seconds: dict[Stage, float] = {}
+        self._usage: dict[Stage, dict[str, int | str]] = {}
         self._active: Stage | None = None
         self._since = self._started
         self._timed_out: Stage | None = None
@@ -52,6 +53,11 @@ class AnalysisTiming:
                 if timed_out:
                     self._timed_out = stage
 
+    def record_usage(self, metrics: dict[str, int | str]) -> None:
+        with self._lock:
+            if self._active in ('analyzer', 'reviewer'):
+                self._usage[self._active] = metrics
+
     def snapshot(self) -> dict[str, object]:
         # The HTTP deadline may expire while the worker is still inside a provider call.
         with self._lock:
@@ -63,8 +69,29 @@ class AnalysisTiming:
                 'total_ms': round((now - self._started) * 1000, 3),
                 'stages_ms': {key: round(value * 1000, 3) for key, value in seconds.items()},
                 'calls': dict(self._calls),
+                **({'usage': self._usage.copy()} if self._usage else {}),
                 'interrupted_stage': self._active or self._timed_out,
             }
+
+
+def record_generation(
+    prompt: str, output: str, request_bytes: int, tokens: tuple[int, int] | None
+) -> None:
+    timing = _current.get()
+    if timing is None:
+        return
+    # A rough, reproducible fallback for mixed Russian text and JSON.
+    incoming, outgoing = tokens or ((len(prompt) + 2) // 3, (len(output) + 2) // 3)
+    timing.record_usage(
+        {
+            'method': 'gateway' if tokens else 'estimated_chars_div_3_ceil',
+            'input_tokens': incoming,
+            'output_tokens': outgoing,
+            'input_bytes': len(prompt.encode('utf-8')),
+            'output_bytes': len(output.encode('utf-8')),
+            'request_bytes': request_bytes,
+        }
+    )
 
 
 @contextmanager

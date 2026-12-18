@@ -291,7 +291,11 @@ def test_change_analysis_uses_git_and_jira_in_the_same_report(flow, analysis_eve
         'calls',
         'stages_ms',
         'interrupted_stage',
+        'usage',
     }
+    assert set(event['usage']) == {'analyzer', 'reviewer'}
+    assert event['usage']['reviewer']['input_bytes'] > event['usage']['analyzer']['input_bytes']
+    assert 'export_csv.py' not in json.dumps(event)
     assert event['blocked_by'] is None and event['interrupted_stage'] is None
 
 

@@ -11,6 +11,7 @@ from pydantic import SecretStr
 
 from tracereq.application.analysis_deadline import analysis_deadline
 from tracereq.application.analysis_pipeline import ReviewedRequirementAnalyzer
+from tracereq.application.analysis_timing import AnalysisTiming
 from tracereq.domain.analysis import (
     AnalysisInput,
     AnalysisReport,
@@ -59,6 +60,29 @@ def adapter(handler, **overrides):
         OpenCodeAnalysisConfig(**{'base_url': 'http://127.0.0.1:4096', **overrides}),
         httpx.MockTransport(handler),
     )
+
+
+def test_gateway_usage_is_counted_separately_without_retaining_text():
+    counts = iter([(100, 12), (125, 0)])
+
+    def handler(request):
+        incoming, outgoing = next(counts)
+        body = response()
+        body['data']['usage'] = {'input_tokens': incoming, 'output_tokens': outgoing}
+        return httpx.Response(200, json=body)
+
+    provider = adapter(handler)
+    timing = AnalysisTiming()
+    with timing.collect():
+        ReviewedRequirementAnalyzer(provider, provider).analyze(REQUEST)
+    usage = timing.snapshot()['usage']
+    assert [(item['input_tokens'], item['output_tokens']) for item in usage.values()] == [
+        (100, 12),
+        (125, 0),
+    ]
+    assert all(item['method'] == 'gateway' for item in usage.values())
+    assert usage['analyzer']['output_bytes'] == len(response()['data']['text'].encode())
+    assert 'Экспорт' not in json.dumps(usage, ensure_ascii=False)
 
 
 def test_two_stateless_calls_with_final_report_from_reviewer():

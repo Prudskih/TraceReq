@@ -97,6 +97,14 @@ def test_only_explicit_post_runs_both_agents_without_saving_results(
     (event,) = analysis_events()
     assert event['kind'] == 'requirement' and event['status'] == 200
     assert event['calls'] == {'context': 1, 'analyzer': 1, 'reviewer': 1}
+    for stage, call in zip(('analyzer', 'reviewer'), calls, strict=True):
+        metrics = event['usage'][stage]
+        assert metrics['method'] == 'estimated_chars_div_3_ceil'
+        assert metrics['input_tokens'] == (len(call['prompt']) + 2) // 3
+        assert metrics['input_bytes'] == len(call['prompt'].encode())
+        assert metrics['request_bytes'] > metrics['input_bytes']
+        assert metrics['output_tokens'] > 0
+    assert 'Проверка' not in json.dumps(event, ensure_ascii=False)
     with app.state.session_factory() as session:
         assert [
             session.scalar(select(func.count()).select_from(t))

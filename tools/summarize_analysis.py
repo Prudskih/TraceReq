@@ -14,6 +14,7 @@ class Summary:
     blocked: Counter[str] = field(default_factory=Counter)
     timeouts: Counter[str] = field(default_factory=Counter)
     stages: Counter[str] = field(default_factory=Counter)
+    usage: dict[str, Counter[str]] = field(default_factory=dict)
     total_ms: float = 0
 
     def add(self, event: dict) -> None:
@@ -26,12 +27,40 @@ class Summary:
         if status == 200:
             self.total_ms += event['total_ms']
             self.stages.update(event['stages_ms'])
+            usage = event.get('usage', {})
+            if 'analyzer' in usage and 'reviewer' in usage:
+                analyzer, reviewer = usage['analyzer'], usage['reviewer']
+                method = analyzer['method'] if analyzer['method'] == reviewer['method'] else 'mixed'
+                totals = self.usage.setdefault(method, Counter())
+                totals['reports'] += 1
+                for stage in ('analyzer', 'reviewer'):
+                    for key in (
+                        'input_tokens',
+                        'output_tokens',
+                        'input_bytes',
+                        'output_bytes',
+                        'request_bytes',
+                    ):
+                        totals[f'{stage}_{key}'] += usage[stage][key]
+                    totals['tokens'] += usage[stage]['input_tokens'] + usage[stage]['output_tokens']
 
     def report(self) -> dict:
         attempts = self.statuses.total()
         completed = self.statuses[200]
+        usage = {
+            method: {
+                'reports': totals['reports'],
+                'mean_per_report': {
+                    key: round(value / totals['reports'], 2)
+                    for key, value in totals.items()
+                    if key != 'reports'
+                },
+            }
+            for method, totals in self.usage.items()
+        }
         return {
             'attempts': attempts,
+            **({'usage_by_method': usage} if usage else {}),
             'statuses': self.statuses,
             'blocked_by': self.blocked,
             'other_project_block_pct': round(100 * self.blocked['other_project'] / attempts, 2),
