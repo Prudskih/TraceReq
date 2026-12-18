@@ -5,16 +5,17 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import httpx
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, event, func, select
 
 from tracereq.application.analysis_pipeline import ReviewedChangeAnalyzer
 from tracereq.domain.git import GitFile, GitSnapshot
-from tracereq.domain.jira import JiraUnavailable
+from tracereq.domain.jira import JiraBinding, JiraUnavailable
 from tracereq.infrastructure.jira import FernetSecretCipher
 from tracereq.infrastructure.opencode_changes import OpenCodeChangeAnalyzer
 from tracereq.infrastructure.opencode_transport import OpenCodeAnalysisConfig
@@ -29,6 +30,7 @@ from tracereq.infrastructure.persistence.models import (
     RequirementRevisionRow,
     RequirementRow,
 )
+from tracereq.settings import Settings
 from tracereq.web.app import create_app
 
 
@@ -398,6 +400,80 @@ def test_jira_count_and_request_bytes_limit_tasks_and_report_total_scope(flow, a
     assert jira['total_count'] == 3
     assert [issue['key'] for issue in jira['issues']] == ['SCRUM-2']
     assert all(call['source']['jira']['issues'] == jira['issues'] for call in flow.calls)
+
+
+@pytest.mark.parametrize('limit', [0, 2, 20])
+def test_jira_binding_limit_in_sql_preserves_total_and_full_card(
+    migrated_settings, login_client, limit, monkeypatch
+):
+    settings = Settings(
+        _env_file=None, database_url=migrated_settings.database_url, analysis_jira_limit=limit
+    )
+    upgrade_database(settings)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        flow = setup_flow(app, client, login_client)
+        factory = app.state.session_factory
+        with factory.begin() as session:
+            # Two saved keys coincide at the cut-off. Jira returns current, unique keys.
+            for issue_id, key in [('4', 'SCRUM-4'), ('9', 'SCRUM-2'), ('7', 'SCRUM-2')]:
+                session.add(
+                    JiraBindingRow(
+                        requirement_id=flow.requirement_id, issue_id=issue_id, issue_key=key
+                    )
+                )
+            session.add(
+                JiraBindingRow(requirement_id=flow.related[0], issue_id='5', issue_key='ABC-5')
+            )
+
+        def issue(token, cloud_id, issue_id):
+            flow.jira_calls.append(issue_id)
+            return SimpleNamespace(
+                id=issue_id, key=f'SCRUM-{issue_id}', project_id='42', summary='CSV', status='Open'
+            )
+
+        app.state.jira_provider.issue = issue
+        queries = []
+        binding = Mock(wraps=JiraBinding)
+        monkeypatch.setattr('tracereq.infrastructure.persistence.jira.JiraBinding', binding)
+
+        def record_query(conn, cursor, statement, parameters, context, executemany):
+            queries.append(statement.lower())
+
+        engine = factory.kw['bind']
+        event.listen(engine, 'before_cursor_execute', record_query)
+        try:
+            response = client.post(flow.endpoint)
+        finally:
+            event.remove(engine, 'before_cursor_execute', record_query)
+        assert response.status_code == 200, response.text
+        jira = response.json()['jira']
+        ids = ['1', '7', '9', '4']
+        assert jira['total_count'] == len(ids)
+        assert flow.jira_calls == ids[:limit]
+        assert [item['key'] for item in jira['issues']] == [f'SCRUM-{i}' for i in ids[:limit]]
+        assert binding.call_count == min(limit, len(ids))
+        reads = [query for query in queries if 'from jira_bindings' in query]
+        assert len(reads) == 1
+        if limit:
+            assert 'limit' in reads[0]
+        else:
+            assert not any('jira_grants' in query for query in queries)
+
+        card = client.get(f'{flow.prefix}/requirements/{flow.requirement_id}/jira')
+        assert card.status_code == 200, card.text
+        assert [item['id'] for item in card.json()['issues']] == ids
+
+
+def test_connected_jira_without_bindings_returns_zero_total(flow):
+    with flow.app.state.session_factory.begin() as session:
+        session.execute(
+            delete(JiraBindingRow).where(JiraBindingRow.requirement_id == flow.requirement_id)
+        )
+    response = flow.client.post(flow.endpoint)
+    assert response.status_code == 200, response.text
+    assert response.json()['jira'] == {'connected': True, 'issues': [], 'total_count': 0}
+    assert flow.jira_calls == []
 
 
 def test_migrated_change_analysis_on_both_databases(migrated_settings, login_client):
