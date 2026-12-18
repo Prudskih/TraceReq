@@ -1,6 +1,6 @@
 """Только хранение и сериализация ротации токенов; внешние вызовы здесь отсутствуют."""
 
-from sqlalchemy import delete, exists, select, update
+from sqlalchemy import Select, delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -151,15 +151,30 @@ class SqlAlchemyJiraRepository:
             .values(access=tokens.access, refresh=tokens.refresh, expires_at=tokens.expires_at)
         )
 
+    @staticmethod
+    def _bindings_query(requirement_id: int) -> Select[tuple[str, str]]:
+        return (
+            select(JiraBindingRow.issue_id, JiraBindingRow.issue_key)
+            .where(JiraBindingRow.requirement_id == requirement_id)
+            .order_by(JiraBindingRow.issue_key, JiraBindingRow.issue_id)
+        )
+
     def bindings(self, requirement_id: int) -> list[JiraBinding]:
-        return [
-            JiraBinding(row.requirement_id, row.issue_id, row.issue_key)
-            for row in self._session.scalars(
-                select(JiraBindingRow)
-                .where(JiraBindingRow.requirement_id == requirement_id)
-                .order_by(JiraBindingRow.issue_key)
-            )
-        ]
+        rows = self._session.execute(self._bindings_query(requirement_id))
+        return [JiraBinding(requirement_id, issue_id, key) for issue_id, key in rows]
+
+    def limited_bindings(self, requirement_id: int, limit: int) -> tuple[list[JiraBinding], int]:
+        if limit < 0:
+            raise ValueError('Лимит привязок Jira не может быть отрицательным')
+        if limit == 0:
+            count = select(func.count()).where(JiraBindingRow.requirement_id == requirement_id)
+            return [], self._session.execute(count).scalar_one()
+
+        # The window counts all matches before LIMIT, in the same statement snapshot.
+        query = self._bindings_query(requirement_id).add_columns(func.count().over()).limit(limit)
+        rows = self._session.execute(query).all()
+        bindings = [JiraBinding(requirement_id, issue_id, key) for issue_id, key, _ in rows]
+        return bindings, rows[0][2] if rows else 0
 
     def add_binding(self, binding: JiraBinding) -> None:
         self._session.add(

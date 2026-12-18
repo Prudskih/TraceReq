@@ -142,11 +142,12 @@ class JiraService:
         connection = self._uow.jira.connection(project_id)
         if connection is None:
             return JiraIssueList(False, ()), 0
-        bindings = self._uow.jira.bindings(requirement_id)
+        if limit is None:
+            bindings = self._uow.jira.bindings(requirement_id)
+            total = len(bindings)
+        else:
+            bindings, total = self._uow.jira.limited_bindings(requirement_id, limit)
         self._uow.rollback()
-        total = len(bindings)
-        if limit is not None:
-            bindings = bindings[:limit]
         remaining_analysis_time()
         token = None
         if bindings:
