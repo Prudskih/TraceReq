@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import insert, select
 
 from tracereq.domain.enums import RequirementType
+from tracereq.infrastructure.persistence.links import SqlAlchemyLinkRepository
 from tracereq.infrastructure.persistence.migration import upgrade_database
 from tracereq.infrastructure.persistence.models import RequirementRow
 from tracereq.web.app import create_app
@@ -299,6 +300,16 @@ def test_ten_thousand_requirements_page_stays_bounded(env):
                 for i in range(10_000)
             ],
         )
+        # Before commit PostgreSQL cannot auto-analyze this batch. A join of all pairs
+        # used to take minutes even when the links table was empty.
+        if session.get_bind().dialect.name == 'postgresql':
+            page = session.scalars(
+                select(RequirementRow.id).order_by(RequirementRow.id.desc()).limit(100)
+            ).all()
+            session.connection().exec_driver_sql("SET LOCAL statement_timeout = '5s'")
+            links = SqlAlchemyLinkRepository(session)
+            assert links.list_for_requirements(page[:1]) == []
+            assert links.list_for_requirements(page) == []
         session.commit()
     response = client.get(base + '/requirements?offset=9900')
     assert response.status_code == 200

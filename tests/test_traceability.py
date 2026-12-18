@@ -191,6 +191,26 @@ def test_export_file_deleted_after_http_response(trace):
     assert paths and all(not path.exists() and not path.parent.exists() for path in paths)
 
 
+def test_requirement_links_are_ordered_unique_and_exclude_archived_endpoints(trace):
+    first, second, third, fourth = (item['id'] for item in trace.reqs)
+    incoming = trace.link(2, 0).json()['id']
+    internal = trace.link(0, 1, 'Противоречит').json()['id']
+    outgoing = trace.link(1, 3).json()['id']
+    assert trace.link(3, 2).status_code == 201
+
+    def ids(*requirements):
+        with SqlAlchemyUnitOfWork(trace.app.state.session_factory) as uow:
+            return [link.id for link in uow.links.list_for_requirements(requirements)]
+
+    assert ids() == []
+    assert ids(first) == [incoming, internal]
+    assert ids(second, first, second) == [incoming, internal, outgoing]
+    for endpoint in (third, fourth):
+        assert trace.client.post(f'{trace.base}/requirements/{endpoint}/archive').status_code == 200
+    assert ids(first, second) == [internal]
+    assert ids(third, fourth) == []
+
+
 def test_graph_excludes_inconsistent_cross_project_links(trace):
     f = trace
     other = f.client.post('/api/projects', json={'name': 'Other'}).json()
