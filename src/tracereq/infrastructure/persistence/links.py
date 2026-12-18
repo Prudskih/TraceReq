@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 
 from sqlalchemy import delete, or_, select
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session
 
 from tracereq.domain.catalogs import CatalogEntry
 from tracereq.domain.entities import Link
@@ -21,22 +21,28 @@ class SqlAlchemyLinkRepository:
     def list_for_requirements(self, requirement_ids: Sequence[int]) -> list[Link]:
         if not requirement_ids:
             return []
-        source = aliased(RequirementRow)
-        target = aliased(RequirementRow)
+        # Correlate each lookup with a link. Joining both requirements by project first
+        # can enumerate every pair in a freshly loaded project before PostgreSQL ANALYZE.
+        active_project = select(RequirementRow.project_id).where(
+            RequirementRow.archived_at.is_(None)
+        )
+        source_project = active_project.where(
+            RequirementRow.id == LinkRow.source_requirement_id
+        ).scalar_subquery()
+        target_project = active_project.where(
+            RequirementRow.id == LinkRow.target_requirement_id
+        ).scalar_subquery()
         return [
             link_entity(row)
             for row in self._session.scalars(
                 select(LinkRow)
-                .join(source, source.id == LinkRow.source_requirement_id)
-                .join(target, target.id == LinkRow.target_requirement_id)
                 .where(
-                    source.project_id == target.project_id,
-                    source.archived_at.is_(None),
-                    target.archived_at.is_(None),
                     or_(
                         LinkRow.source_requirement_id.in_(requirement_ids),
                         LinkRow.target_requirement_id.in_(requirement_ids),
                     ),
+                    # An archived or missing endpoint yields NULL and fails equality.
+                    source_project == target_project,
                 )
                 .order_by(LinkRow.id)
             )
