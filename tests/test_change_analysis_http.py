@@ -11,7 +11,8 @@ import httpx
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, event, func, select
+from sqlalchemy import delete, func, select
+from sqlalchemy import event as sql_event
 
 from tracereq.application.analysis_pipeline import ReviewedChangeAnalyzer
 from tracereq.domain.git import GitFile, GitSnapshot
@@ -441,11 +442,11 @@ def test_jira_binding_limit_in_sql_preserves_total_and_full_card(
             queries.append(statement.lower())
 
         engine = factory.kw['bind']
-        event.listen(engine, 'before_cursor_execute', record_query)
+        sql_event.listen(engine, 'before_cursor_execute', record_query)
         try:
             response = client.post(flow.endpoint)
         finally:
-            event.remove(engine, 'before_cursor_execute', record_query)
+            sql_event.remove(engine, 'before_cursor_execute', record_query)
         assert response.status_code == 200, response.text
         jira = response.json()['jira']
         ids = ['1', '7', '9', '4']
