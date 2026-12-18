@@ -1,36 +1,28 @@
 """Ручной запуск и настройки; отчёт существует только в ответе текущего запроса."""
 
-from collections.abc import Callable
 from dataclasses import asdict
-from time import monotonic
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from tracereq.application.analysis import AnalysisService
-from tracereq.application.analysis_context import AnalysisContextPolicy, ContextPreview
-from tracereq.application.analysis_deadline import analysis_deadline
-from tracereq.application.authorization import AuthorizationService
-from tracereq.application.change_analysis import ChangeAnalysisService
-from tracereq.application.change_analysis_jira import JiraChangeContextReader
-from tracereq.application.git_analysis import GitAnalysisContext
-from tracereq.application.jira import JiraService
+from tracereq.application.analysis_context import ContextPreview
 from tracereq.application.revision_matcher import validate_glossary
 from tracereq.domain.access import Permission
 from tracereq.domain.analysis import (
     AnalysisConfiguration,
-    AnalysisInput,
     AnalysisReport,
     AnalysisUnavailable,
 )
-from tracereq.domain.change_analysis import ChangeAnalysisInput, ChangeAnalysisReport
+from tracereq.domain.change_analysis import ChangeAnalysisReport
 from tracereq.domain.errors import InvalidInput
-from tracereq.infrastructure.opencode_prompt import OpenCodeRequestBudget
-from tracereq.infrastructure.persistence.analysis import SqlAlchemyAnalysisContextReader
-from tracereq.infrastructure.persistence.uow import SqlAlchemyUnitOfWork
 from tracereq.web.analysis_execution import AnalysisExecution
-from tracereq.web.dependencies import Authorization, CurrentPrincipal, UowDependency
+from tracereq.web.dependencies import (
+    AnalysisDependency,
+    Authorization,
+    CurrentPrincipal,
+    UowDependency,
+)
 
 router = APIRouter(prefix='/projects/{project_id}', tags=['Analysis'])
 _execution = AnalysisExecution()
@@ -153,42 +145,6 @@ def _authorized_configuration(
 
 
 _Configuration = Annotated[AnalysisConfiguration, Depends(_authorized_configuration)]
-_Fits = Callable[[AnalysisInput | ChangeAnalysisInput], bool]
-
-
-def _context_reader(
-    request: Request, fits: _Fits, config: AnalysisConfiguration
-) -> SqlAlchemyAnalysisContextReader:
-    state = request.app.state
-    limit = state.settings.analysis_context_limit
-    size = state.settings.analysis_context_max_bytes
-    return SqlAlchemyAnalysisContextReader(
-        state.session_factory,
-        AnalysisContextPolicy(
-            min(limit, config.context_limit or limit),
-            min(size, config.context_max_bytes or size),
-            config.glossary,
-        ),
-        fits,
-    )
-
-
-def _request_budget(request: Request, model: str) -> _Fits:
-    settings = request.app.state.settings
-    budget = OpenCodeRequestBudget(
-        'openai',
-        model,
-        settings.analysis_request_max_bytes,
-        settings.analysis_preliminary_max_bytes,
-    )
-    return budget.fits
-
-
-def _git_context(request: Request, uow: SqlAlchemyUnitOfWork) -> GitAnalysisContext:
-    state = request.app.state
-    return GitAnalysisContext(
-        uow, state.git_provider, state.git_cipher, state.settings.analysis_git_timeout_seconds
-    )
 
 
 @router.get('/requirements/{requirement_id}/revisions/{revision_id}/analysis-preview')
@@ -196,7 +152,7 @@ def preview(
     project_id: int,
     requirement_id: int,
     revision_id: int,
-    request: Request,
+    scenarios: AnalysisDependency,
     access: Authorization,
     uow: UowDependency,
 ) -> ContextPreview:
@@ -204,11 +160,7 @@ def preview(
     access.require(project_id, Permission.VIEW_PROJECT)
     configuration = uow.analysis_settings.get(project_id)
     uow.rollback()
-    fits = _request_budget(request, configuration.model)
-    with analysis_deadline(monotonic() + request.app.state.settings.analysis_timeout_seconds):
-        result = _context_reader(request, fits, configuration).preview(
-            project_id, requirement_id, revision_id
-        )
+    result = scenarios.preview(configuration, requirement_id, revision_id)
     access.require_admin()
     access.require(project_id, Permission.VIEW_PROJECT)
     return result
@@ -219,27 +171,18 @@ async def analyze(
     project_id: int,
     requirement_id: int,
     revision_id: int,
-    request: Request,
     principal: CurrentPrincipal,
     configuration: _Configuration,
+    scenarios: AnalysisDependency,
     command: AnalysisRunInput | None = None,
 ) -> AnalysisReport:
-    state = request.app.state
     branches = command.branches() if command is not None else None
 
     def work() -> AnalysisReport:
-        with SqlAlchemyUnitOfWork(state.session_factory) as uow:
-            fits = _request_budget(request, configuration.model)
-            return AnalysisService(
-                uow,
-                AuthorizationService(uow, principal),
-                _context_reader(request, fits, configuration),
-                state.analysis_factory(configuration.model),
-                _git_context(request, uow),
-                fits,
-            ).analyze(project_id, requirement_id, revision_id, branches)
+        with scenarios.requirement(principal, configuration) as service:
+            return service.analyze(project_id, requirement_id, revision_id, branches)
 
-    return await _execution.run(work, state.settings.analysis_timeout_seconds)
+    return await _execution.run(work, scenarios.settings.analysis_timeout_seconds)
 
 
 @router.post('/requirements/{requirement_id}/revisions/{revision_id}/change-analysis')
@@ -247,27 +190,15 @@ async def analyze_changes(
     project_id: int,
     requirement_id: int,
     revision_id: int,
-    request: Request,
     principal: CurrentPrincipal,
     configuration: _Configuration,
+    scenarios: AnalysisDependency,
     command: AnalysisRunInput | None = None,
 ) -> ChangeAnalysisReport:
-    state = request.app.state
     branches = command.branches() if command is not None else None
 
     def work() -> ChangeAnalysisReport:
-        with SqlAlchemyUnitOfWork(state.session_factory) as uow:
-            access = AuthorizationService(uow, principal)
-            jira = JiraService(uow, access, state.jira_provider, state.jira_cipher)
-            fits = _request_budget(request, configuration.model)
-            return ChangeAnalysisService(
-                uow,
-                access,
-                _context_reader(request, fits, configuration),
-                JiraChangeContextReader(jira, state.settings.analysis_jira_limit),
-                lambda: state.change_analysis_factory(configuration.model),
-                fits,
-                _git_context(request, uow),
-            ).analyze(project_id, requirement_id, revision_id, branches)
+        with scenarios.changes(principal, configuration) as service:
+            return service.analyze(project_id, requirement_id, revision_id, branches)
 
-    return await _execution.run(work, state.settings.analysis_timeout_seconds)
+    return await _execution.run(work, scenarios.settings.analysis_timeout_seconds)

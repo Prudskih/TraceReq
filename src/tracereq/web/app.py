@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 
@@ -32,11 +33,21 @@ from tracereq.infrastructure.opencode_analysis import (
     OpenCodeRequirementAnalyzer,
 )
 from tracereq.infrastructure.opencode_changes import OpenCodeChangeAnalyzer
+from tracereq.infrastructure.opencode_prompt import OpenCodeRequestBudget
 from tracereq.infrastructure.opencode_transport import OpenCodeTextGenerator
+from tracereq.infrastructure.persistence.analysis import SqlAlchemyAnalysisContextReader
 from tracereq.infrastructure.persistence.archive_cleanup import clean_expired_archives
 from tracereq.infrastructure.persistence.database import create_database_engine
+from tracereq.infrastructure.persistence.uow import SqlAlchemyUnitOfWork
 from tracereq.infrastructure.secrets import FernetIntegrationCipher
 from tracereq.settings import Settings
+from tracereq.web.analysis_wiring import (
+    AnalysisScenarios,
+    AnalysisUowFactory,
+    BudgetFactory,
+    ContextFactory,
+    Fits,
+)
 from tracereq.web.dependencies import get_principal
 from tracereq.web.errors import register_error_handlers
 from tracereq.web.identity_provider import IdentityProvider
@@ -68,6 +79,9 @@ def create_app(
     git_provider: GitProvider | None = None,
     analysis_factory: Callable[[str], RequirementAnalyzer] | None = None,
     change_analysis_factory: Callable[[str], ChangeAnalyzer] | None = None,
+    analysis_uow_factory: AnalysisUowFactory | None = None,
+    analysis_context_factory: ContextFactory | None = None,
+    analysis_budget_factory: BudgetFactory | None = None,
 ) -> FastAPI:
     config = settings if settings is not None else Settings()
 
@@ -130,6 +144,33 @@ def create_app(
     app.state.git_cipher = FernetIntegrationCipher(
         config.git_token_key.get_secret_value(), 'GIT_TOKEN_KEY', 'Git', GitUnavailable
     )
+
+    def request_budget(model: str) -> Fits:
+        return OpenCodeRequestBudget(
+            'openai',
+            model,
+            config.analysis_request_max_bytes,
+            config.analysis_preliminary_max_bytes,
+        ).fits
+
+    def analysis_scenarios() -> AnalysisScenarios:
+        state = app.state
+        return AnalysisScenarios(
+            settings=config,
+            uow_factory=analysis_uow_factory
+            or partial(SqlAlchemyUnitOfWork, state.session_factory),
+            context_factory=analysis_context_factory
+            or partial(SqlAlchemyAnalysisContextReader, state.session_factory),
+            budget_factory=analysis_budget_factory or request_budget,
+            analyzer_factory=state.analysis_factory,
+            change_analyzer_factory=state.change_analysis_factory,
+            git_provider=state.git_provider,
+            git_cipher=state.git_cipher,
+            jira_provider=state.jira_provider,
+            jira_cipher=state.jira_cipher,
+        )
+
+    app.state.analysis_scenarios = analysis_scenarios
     app.state.identity_provider = identity_provider or KeycloakIdentityProvider(config)
     app.add_middleware(
         SessionMiddleware,

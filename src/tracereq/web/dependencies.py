@@ -21,6 +21,7 @@ from tracereq.application.reporting import ReportService
 from tracereq.application.requirements import RequirementService
 from tracereq.domain.identity import Principal
 from tracereq.infrastructure.persistence.uow import SqlAlchemyUnitOfWork
+from tracereq.web.analysis_wiring import AnalysisScenarios
 
 
 def get_uow(request: Request) -> Iterator[UnitOfWork]:
@@ -60,6 +61,13 @@ def get_authorization(uow: UowDependency, principal: CurrentPrincipal) -> Author
 
 
 Authorization = Annotated[AuthorizationService, Depends(get_authorization)]
+
+
+def get_analysis_scenarios(request: Request) -> AnalysisScenarios:
+    return request.app.state.analysis_scenarios()
+
+
+AnalysisDependency = Annotated[AnalysisScenarios, Depends(get_analysis_scenarios)]
 
 
 def get_approvals(uow: UowDependency, access: Authorization) -> ApprovalService:
