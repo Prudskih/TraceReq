@@ -1,6 +1,7 @@
 """Ограничения выборки, приоритет связей и честный охват анализа."""
 
 import json
+import weakref
 from dataclasses import asdict, replace
 
 import pytest
@@ -145,3 +146,51 @@ def test_streaming_candidates_are_bounded_by_count_and_report_total_scope():
     assert [s.requirement_id for s in context] == [2, 3, 4]
     assert scope.eligible_count == 10000
     assert scope.selected_count == 3
+
+
+@pytest.mark.parametrize('preview', [False, True])
+def test_ranked_batches_release_descriptions_and_refill_after_rejections(preview):
+    class Description(str):
+        pass
+
+    refs = []
+    batches = []
+    selector = AnalysisContextSelector(AnalysisContextPolicy(2, 1000))
+
+    def candidates():
+        for i in range(101, 1, -1):
+            body = Description('CSV UTF-8' if i != 2 else 'CSV ' + 'Я' * 1000)
+            refs.append(weakref.ref(body))
+            yield source(i, description=body)
+
+    def reload(ids):
+        assert not any(ref() is not None for ref in refs)
+        batches.append(ids)
+        # Database result order does not determine source priority.
+        return {key: source(key // 10) for key in reversed(ids)}
+
+    def fits(context, scope):
+        return not context or context[-1].requirement_id >= 44
+
+    decisions = [] if preview else None
+    selected, scope = selector.select(
+        TARGET, candidates(), frozenset({2}), fits=fits, decisions=decisions, load_sources=reload
+    )
+    assert selected == (source(44), source(45))
+    assert (scope.eligible_count, scope.matching_count, scope.selected_count) == (100, 100, 2)
+    assert 1 < len(batches) < 5 and max(map(len, batches)) <= 32
+    assert not any(20 in batch for batch in batches)
+    if preview:
+        assert [d.excluded_by for d in decisions] == (
+            ['source_bytes'] + ['request_bytes'] * 41 + [None, None] + ['source_count'] * 56
+        )
+        assert decisions[0].title == source(2).title
+        assert 'Связь требований' in decisions[0].reasons
+
+
+@pytest.mark.parametrize('other', [None, replace(source(2), project_id=2), source(3)])
+def test_inconsistent_reloaded_revision_is_rejected(other):
+    with pytest.raises(InvalidInput, match='снимку'):
+        AnalysisContextSelector(AnalysisContextPolicy()).select(
+            TARGET, [source(2)], load_sources=lambda ids: {} if other is None else {20: other}
+        )

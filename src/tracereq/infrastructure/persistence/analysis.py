@@ -228,30 +228,41 @@ class SqlAlchemyAnalysisContextReader:
                 replace(material, context=context, context_scope=scope)
             )
 
+        # Both passes use the same read snapshot and publication pointers.
+        revision = RequirementRevisionRow
+        active = (
+            select(revision.requirement_id, revision.id, revision.content)
+            .join(
+                RequirementRow,
+                (RequirementRow.active_revision_id == revision.id)
+                & (RequirementRow.id == revision.requirement_id),
+            )
+            .where(
+                RequirementRow.project_id == target.project_id,
+                RequirementRow.id != target.requirement_id,
+                RequirementRow.archived_at.is_(None),
+            )
+        )
+
         def candidates() -> Generator[AnalysisSource, None, None]:
             remaining_analysis_time()
-            # The publication pointer, not a user-defined status label, determines
-            # which revision is in force. Proposal heads never enter this query.
-            rows = session.scalars(
-                select(RequirementRevisionRow)
-                .join(
-                    RequirementRow,
-                    (RequirementRow.active_revision_id == RequirementRevisionRow.id)
-                    & (RequirementRow.id == RequirementRevisionRow.requirement_id),
-                )
-                .where(
-                    RequirementRow.project_id == target.project_id,
-                    RequirementRow.id != target.requirement_id,
-                    RequirementRow.archived_at.is_(None),
-                )
-                .order_by(RequirementRow.id)
-                .execution_options(yield_per=100)
+            rows = session.execute(
+                active.order_by(RequirementRow.id).execution_options(yield_per=100)
             )
             try:
-                for row in rows:
-                    yield _source(target.project_id, row.requirement_id, row.id, row.content)
+                for requirement_id, revision_id, content in rows:
+                    yield _source(target.project_id, requirement_id, revision_id, content)
             finally:
                 rows.close()
+
+        def load_sources(ids: list[int]) -> dict[int, AnalysisSource]:
+            remaining_analysis_time()
+            return {
+                revision_id: _source(target.project_id, requirement_id, revision_id, content)
+                for requirement_id, revision_id, content in session.execute(
+                    active.where(revision.id.in_(ids))
+                )
+            }
 
         rows = candidates()
         try:
@@ -263,6 +274,7 @@ class SqlAlchemyAnalysisContextReader:
                 reserved_bytes,
                 decisions=decisions,
                 fits=fits if self._fits is not None else None,
+                load_sources=load_sources,
             )
         finally:
             rows.close()

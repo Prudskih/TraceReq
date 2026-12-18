@@ -11,6 +11,7 @@ from tracereq.domain.enums import LinkType, RequirementType
 from tracereq.domain.errors import InvalidInput, NotFound
 from tracereq.infrastructure.persistence.analysis import SqlAlchemyAnalysisContextReader
 from tracereq.infrastructure.persistence.database import create_database_engine
+from tracereq.infrastructure.persistence.migration import upgrade_database
 from tracereq.infrastructure.persistence.models import (
     Base,
     JiraBindingRow,
@@ -173,3 +174,30 @@ def test_malformed_snapshot_does_not_become_invented_text(database, content):
     with revision(database, **content) as target:
         with pytest.raises(InvalidInput):
             SqlAlchemyAnalysisContextReader(database).load(1, *target)
+
+
+def test_archive_between_ranking_and_reload_keeps_original_snapshot(migrated_settings):
+    upgrade_database(migrated_settings)
+    engine = create_database_engine(migrated_settings)
+    factory = sessionmaker(engine)
+    try:
+        if engine.dialect.name == 'sqlite':
+            with engine.connect() as connection:
+                assert connection.exec_driver_sql('PRAGMA journal_mode=WAL').scalar() == 'wal'
+        with factory.begin() as session:
+            session.add(ProjectRow(id=1, name='Snapshot'))
+        with revision(factory) as target, revision(factory, active=True) as related:
+
+            def fits(material):
+                # The mandatory budget check runs after ranking and before loading texts.
+                if not material.context:
+                    with factory.begin() as writer:
+                        writer.get(RequirementRow, related[0]).archived_at = datetime(2026, 12, 18)
+                return True
+
+            preview = SqlAlchemyAnalysisContextReader(factory, fits=fits).preview(1, *target)
+            assert [item.revision_id for item in preview.context] == [related[1]]
+            assert preview.candidates[0].excluded_by is None
+            assert SqlAlchemyAnalysisContextReader(factory).load(1, *target).context == ()
+    finally:
+        engine.dispose()
