@@ -244,7 +244,7 @@ def test_end_to_end_comparison_and_jira_allowlist_without_writes(flow):
     verify_flow(flow)
 
 
-def test_change_analysis_uses_git_and_jira_in_the_same_report(flow):
+def test_change_analysis_uses_git_and_jira_in_the_same_report(flow, analysis_events):
     repo = flow.client.post(
         flow.prefix + '/git-settings',
         json={
@@ -274,9 +274,25 @@ def test_change_analysis_uses_git_and_jira_in_the_same_report(flow):
     assert result.json()['code_risks'][0]['explanation'] == 'Текущий экспорт ограничен CSV.'
     assert 'export_csv.py' not in result.text
     assert flow.calls[0]['source']['code'] == flow.calls[1]['source']['code']
+    (event,) = analysis_events()
+    assert event['kind'] == 'changes' and event['status'] == 200
+    assert event['calls'] == {'context': 1, 'jira': 1, 'git': 1, 'analyzer': 1, 'reviewer': 1}
+    assert event['stages_ms'].keys() == event['calls'].keys()
+    assert all(value >= 0 for value in event['stages_ms'].values())
+    assert sum(event['stages_ms'].values()) <= event['total_ms'] + 0.005
+    assert set(event) == {
+        'kind',
+        'status',
+        'blocked_by',
+        'total_ms',
+        'calls',
+        'stages_ms',
+        'interrupted_stage',
+    }
+    assert event['blocked_by'] is None and event['interrupted_stage'] is None
 
 
-def test_identical_revisions_skip_gateway_configuration_and_jira(flow):
+def test_identical_revisions_skip_gateway_configuration_and_jira(flow, analysis_events):
     with flow.app.state.session_factory.begin() as session:
         baseline = session.get(RequirementRevisionRow, flow.before_id)
         proposed = session.get(RequirementRevisionRow, flow.after_id)
@@ -305,9 +321,20 @@ def test_identical_revisions_skip_gateway_configuration_and_jira(flow):
     assert result['proposed_revision_id'] == flow.after_id
     assert result['changes'] == []
     assert not flow.jira_calls and not flow.calls
+    (event,) = analysis_events()
+    assert event['calls'] == {'context': 1}
 
 
-def test_change_and_quality_analysis_share_the_same_busy_guard(flow):
+def test_change_and_quality_analysis_share_the_same_busy_guard(flow, analysis_events):
+    other = flow.client.post('/api/projects', json={'name': 'Second project'}).json()
+    prefix = f'/api/projects/{other["id"]}'
+    flow.client.put(prefix + '/analysis-settings', json={'enabled': True, 'model': 'test'})
+    requirement = flow.client.post(
+        prefix + '/requirements',
+        json={'title': 'Другое требование', 'requirement_type': 'Бизнес-требование'},
+    ).json()
+    url = f'{prefix}/requirements/{requirement["id"]}'
+    revision = flow.client.get(url + '/proposals').json()[0]['head_revision_id']
     entered, release = Event(), Event()
     issue = flow.app.state.jira_provider.issue
 
@@ -325,13 +352,20 @@ def test_change_and_quality_analysis_share_the_same_busy_guard(flow):
             second = flow.client.post(flow.endpoint.removesuffix('/change-analysis') + '/analysis')
             assert second.status_code == 409
             assert second.json() == {'error': 'Анализ уже выполняется'}
+            assert flow.client.post(f'{url}/revisions/{revision}/analysis').status_code == 409
         finally:
             release.set()
         assert pending.result(timeout=5).status_code == 200
     assert flow.client.post(flow.endpoint).status_code == 200
+    same, different, completed, retry = analysis_events()
+    assert [same['blocked_by'], different['blocked_by']] == ['same_project', 'other_project']
+    for event in (same, different):
+        assert event['status'] == 409 and not event['stages_ms']
+    for event in (completed, retry):
+        assert event['status'] == 200 and event['blocked_by'] is None
 
 
-def test_jira_count_and_request_bytes_limit_tasks_and_report_total_scope(flow):
+def test_jira_count_and_request_bytes_limit_tasks_and_report_total_scope(flow, analysis_events):
     with flow.app.state.session_factory.begin() as session:
         for issue_number in (2, 3):
             session.add(
@@ -359,6 +393,8 @@ def test_jira_count_and_request_bytes_limit_tasks_and_report_total_scope(flow):
     assert response.status_code == 200, response.text
     jira = response.json()['jira']
     assert flow.jira_calls == ['1', '2']
+    (event,) = analysis_events()
+    assert event['calls']['jira'] == 2
     assert jira['total_count'] == 3
     assert [issue['key'] for issue in jira['issues']] == ['SCRUM-2']
     assert all(call['source']['jira']['issues'] == jira['issues'] for call in flow.calls)
@@ -425,12 +461,15 @@ def test_csrf_and_disabled_analysis_prevent_jira_and_model_calls(flow):
     assert not flow.calls and not flow.jira_calls
 
 
-def test_reviewer_failure_does_not_return_a_preliminary_http_result(flow):
+def test_reviewer_failure_does_not_return_a_preliminary_http_result(flow, analysis_events):
     flow.failure['reviewer'] = True
     response = flow.client.post(flow.endpoint)
     assert response.status_code == 503
     assert 'summary' not in response.json()
     assert 'PRIVATE PROVIDER BODY' not in response.text
+    (event,) = analysis_events()
+    assert event['status'] == 503 and event['calls']['reviewer'] == 1
+    assert 'PRIVATE' not in json.dumps(event)
     assert len(flow.calls) == 2
 
 

@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from tracereq.application.analysis_deadline import remaining_analysis_time
+from tracereq.application.analysis_timing import analysis_stage
 from tracereq.application.authorization import AuthorizationService
 from tracereq.application.change_analysis_ports import (
     ChangeAnalyzer,
@@ -47,7 +48,8 @@ class ChangeAnalysisService:
     ) -> ChangeAnalysisReport:
         self._access.require(project_id, Permission.ANALYZE_REQUIREMENT)
         self._uow.rollback()
-        material = self._context.load_changes(project_id, requirement_id, revision_id)
+        with analysis_stage('context'):
+            material = self._context.load_changes(project_id, requirement_id, revision_id)
         target = material.proposed.source
         if (target.project_id, target.requirement_id, target.revision_id) != (
             project_id,

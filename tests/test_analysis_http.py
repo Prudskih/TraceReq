@@ -74,7 +74,9 @@ def enable(client, prefix):
     assert response.status_code == 200, response.text
 
 
-def test_only_explicit_post_runs_both_agents_without_saving_results(app, client, analysis_env):
+def test_only_explicit_post_runs_both_agents_without_saving_results(
+    app, client, analysis_env, analysis_events
+):
     prefix, endpoint, calls = analysis_env
     assert client.get(prefix + '/analysis-settings').json()['enabled'] is False
     assert client.post(endpoint).status_code == 503
@@ -92,6 +94,9 @@ def test_only_explicit_post_runs_both_agents_without_saving_results(app, client,
     assert result.json()['assessments'][0]['explanation'] == 'Проверка 2'
     assert result.json()['git'] == {'status': 'not_connected', 'repositories': []}
     assert len(calls) == 2
+    (event,) = analysis_events()
+    assert event['kind'] == 'requirement' and event['status'] == 200
+    assert event['calls'] == {'context': 1, 'analyzer': 1, 'reviewer': 1}
     with app.state.session_factory() as session:
         assert [
             session.scalar(select(func.count()).select_from(t))
@@ -166,7 +171,9 @@ def test_mandatory_content_exceeding_full_request_budget_never_reaches_model(
     assert not calls
 
 
-def test_http_deadline_cancels_model_request_and_releases_guard(app, client, analysis_env):
+def test_http_deadline_cancels_model_request_and_releases_guard(
+    app, client, analysis_env, analysis_events
+):
     prefix, endpoint, calls = analysis_env
     enable(client, prefix)
     original_factory = app.state.analysis_factory
@@ -193,6 +200,11 @@ def test_http_deadline_cancels_model_request_and_releases_guard(app, client, ana
     assert result.status_code == 504, result.text
     assert 'истекло' in result.json()['error']
     assert closed.wait(2)
+    (event,) = analysis_events()
+    assert event['status'] == 504
+    assert event['interrupted_stage'] == 'analyzer'
+    assert event['stages_ms']['analyzer'] > 0
+    assert 'reviewer' not in event['calls']
 
     app.state.analysis_factory = original_factory
     app.state.settings.analysis_timeout_seconds = 90

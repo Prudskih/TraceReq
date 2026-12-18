@@ -182,7 +182,9 @@ async def analyze(
         with scenarios.requirement(principal, configuration) as service:
             return service.analyze(project_id, requirement_id, revision_id, branches)
 
-    return await _execution.run(work, scenarios.settings.analysis_timeout_seconds)
+    return await _execution.run(
+        work, scenarios.settings.analysis_timeout_seconds, project_id=project_id, kind='requirement'
+    )
 
 
 @router.post('/requirements/{requirement_id}/revisions/{revision_id}/change-analysis')
@@ -201,4 +203,6 @@ async def analyze_changes(
         with scenarios.changes(principal, configuration) as service:
             return service.analyze(project_id, requirement_id, revision_id, branches)
 
-    return await _execution.run(work, scenarios.settings.analysis_timeout_seconds)
+    return await _execution.run(
+        work, scenarios.settings.analysis_timeout_seconds, project_id=project_id, kind='changes'
+    )
