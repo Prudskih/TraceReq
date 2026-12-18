@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, func, select
 
 from tracereq.infrastructure.documents.xlsx import XlsxExporter
+from tracereq.infrastructure.persistence.matrix import matrix_area
 from tracereq.infrastructure.persistence.migration import upgrade_database
 from tracereq.infrastructure.persistence.models import LinkRow, LinkSlotRow
 from tracereq.infrastructure.persistence.uow import SqlAlchemyUnitOfWork
@@ -126,6 +127,51 @@ def test_area_is_bounded_includes_empty_axes_and_ignores_grid_filters(trace):
     empty = f.client.get(f.base + '/matrix/area?size=2&row_offset=2&column_offset=2').json()
     assert len(empty['rows']) == len(empty['columns']) == 2 and empty['cells'] == {}
     assert f.client.get(f.base + '/matrix/area?size=101').status_code == 422
+
+
+def test_area_reuses_only_matching_counts_and_pages_within_one_snapshot(trace):
+    f = trace
+    assert f.link(type_='Противоречит').status_code == 201
+    factory = f.app.state.session_factory
+    engine = factory.kw['bind']
+    first, second = f.reqs[:2]
+    type_id = first['requirement_type_id']
+    queries = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith('SELECT'):
+            queries.append(statement)
+
+    def read(expected, column_offset=0, **filters):
+        queries.clear()
+        event.listen(engine, 'before_cursor_execute', capture)
+        try:
+            area = matrix_area(factory, f.project['id'], 0, column_offset, 1, **filters)
+        finally:
+            event.remove(engine, 'before_cursor_execute', capture)
+        assert len(queries) == expected, queries
+        return area
+
+    initial = read(3)
+    assert initial.rows == initial.columns
+    assert initial.total == initial.row_total == initial.column_total == 4
+    shifted = read(4, column_offset=1)
+    assert shifted.cells == {first['id']: {second['id']: 'Противоречит'}}
+    assert len(shifted.links) == 1
+    grouped = read(4, row_type_id=type_id, column_type_id=type_id, group_by_type=True)
+    assert grouped.rows == grouped.columns
+    assert grouped.row_total == grouped.column_total == 4
+    assert f.client.post(f.base + f'/requirements/{second["id"]}/archive').status_code == 200
+    other = f.client.post(
+        f.base + '/requirements',
+        json={'title': 'Other type', 'requirement_type': 'Функциональное требование'},
+    ).json()
+    filtered = read(6, row_type_id=type_id, column_type_id=other['requirement_type_id'])
+    assert (filtered.total, filtered.row_total, filtered.column_total) == (4, 3, 1)
+    assert filtered.rows[0].id == first['id'] and filtered.columns[0].id == other['id']
+    assert not filtered.links and not filtered.cells
+    empty = read(3, column_offset=4)
+    assert empty.row_total == empty.column_total == 4 and not empty.columns
 
 
 def test_export_file_deleted_after_http_response(trace):
