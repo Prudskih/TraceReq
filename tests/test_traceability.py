@@ -8,10 +8,12 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event, func, select
 
+from tracereq.domain.enums import LinkType
 from tracereq.infrastructure.documents.xlsx import XlsxExporter
 from tracereq.infrastructure.persistence.matrix import matrix_area
 from tracereq.infrastructure.persistence.migration import upgrade_database
 from tracereq.infrastructure.persistence.models import LinkRow, LinkSlotRow
+from tracereq.infrastructure.persistence.requirements import SqlAlchemyRequirementRepository
 from tracereq.infrastructure.persistence.uow import SqlAlchemyUnitOfWork
 from tracereq.web.app import create_app
 
@@ -189,7 +191,38 @@ def test_export_file_deleted_after_http_response(trace):
     assert paths and all(not path.exists() and not path.parent.exists() for path in paths)
 
 
-def test_export_and_area_work_with_one_connection_pool(trace):
+def test_graph_excludes_inconsistent_cross_project_links(trace):
+    f = trace
+    other = f.client.post('/api/projects', json={'name': 'Other'}).json()
+    foreign = f.client.post(
+        f'/api/projects/{other["id"]}/requirements',
+        json={'title': 'Foreign', 'requirement_type': 'Бизнес-требование'},
+    ).json()
+    root = f.reqs[0]['id']
+    # Simulate inconsistent stored data that normal link creation rejects.
+    with f.app.state.session_factory.begin() as session:
+        session.add(
+            LinkRow(
+                source_requirement_id=foreign['id'],
+                target_requirement_id=root,
+                link_type=LinkType.DEPENDS_ON,
+            )
+        )
+    for path in (f'/graph?requirement_id={root}', '/graph?full=true', '/matrix'):
+        result = f.client.get(f.base + path).json()
+        assert foreign['id'] not in {item['id'] for item in result['requirements']}
+        assert result['links'] == []
+
+
+def test_read_snapshot_does_not_replace_an_active_transaction(trace):
+    with SqlAlchemyUnitOfWork(trace.app.state.session_factory) as uow:
+        project = uow.projects.add('Uncommitted', '')
+        with pytest.raises(RuntimeError, match='fresh transaction'), uow.read_snapshot():
+            pytest.fail('A snapshot must not take over a pending write')
+        assert uow.projects.get(project.id) == project
+
+
+def test_traceability_views_work_with_one_connection_pool(trace):
     f = trace
     factory = f.app.state.session_factory
     original = factory.kw['bind']
@@ -202,12 +235,83 @@ def test_export_and_area_work_with_one_connection_pool(trace):
     )
     factory.configure(bind=engine)
     try:
+        assert f.client.get(f.base + '/graph').status_code == 200
+        assert f.client.get(f.base + '/graph?full=true').status_code == 200
+        assert f.client.get(f.base + '/matrix').status_code == 200
+        assert f.client.get(f.base + '/graph?requirement_id=999999').status_code == 404
         assert f.client.get(f.base + '/matrix/area').status_code == 200
         assert f.client.get(f.base + '/export/matrix').status_code == 200
         assert engine.pool.checkedout() == 0
     finally:
         factory.configure(bind=original)
         engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ('path', 'change'),
+    [
+        ('/graph?requirement_id={root}', 'archive'),
+        ('/graph', 'link'),
+        ('/graph?full=true', 'restore'),
+        ('/matrix', 'restore'),
+    ],
+)
+def test_graph_snapshot_during_concurrent_change(trace, monkeypatch, path, change):
+    f = trace
+    engine = f.app.state.session_factory.kw['bind']
+    if engine.dialect.name == 'sqlite':
+        # Allow a writer to commit while the reader holds a snapshot in this test database.
+        with engine.connect() as connection:
+            assert connection.exec_driver_sql('PRAGMA journal_mode=WAL').scalar() == 'wal'
+
+    root, neighbor = (req['id'] for req in f.reqs[:2])
+    url = f.base + path.format(root=root)
+    target = f'{f.base}/requirements/{neighbor}'
+    if change != 'link':
+        assert f.link().status_code == 201
+    if change == 'restore':
+        assert f.client.post(target + '/archive').status_code == 200
+    before = f.client.get(url).json()
+
+    paused, resume = Event(), Event()
+    method = 'list' if path == '/matrix' else 'graph_nodes'
+    read_nodes = getattr(SqlAlchemyRequirementRepository, method)
+
+    def pause():
+        paused.set()
+        assert resume.wait(timeout=10)
+
+    def read_with_pause(repository, *args, **kwargs):
+        # Local archiving races the final neighbor lookup, after links are loaded.
+        if change == 'archive' and kwargs.get('limit') is None:
+            pause()
+        nodes = read_nodes(repository, *args, **kwargs)
+        if change != 'archive' and not paused.is_set():
+            pause()
+        return nodes
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as pool:
+        patch.setattr(SqlAlchemyRequirementRepository, method, read_with_pause)
+        pending = pool.submit(f.client.get, url)
+        try:
+            assert paused.wait(timeout=10)
+            if change == 'link':
+                assert f.link().status_code == 201
+            else:
+                assert f.client.post(f'{target}/{change}').status_code == 200
+        finally:
+            resume.set()
+        during = pending.result(timeout=10).json()
+
+    after = f.client.get(url).json()
+    assert during == before
+    assert bool(after['links']) == (change != 'archive')
+    assert after != before
+    for result in (during, after):
+        ids = {node['id'] for node in result['requirements']}
+        assert root in ids
+        for link in result['links']:
+            assert {link['source_requirement_id'], link['target_requirement_id']} <= ids
 
 
 def test_catalog_permissions_and_removed_endpoints(trace, login_client):

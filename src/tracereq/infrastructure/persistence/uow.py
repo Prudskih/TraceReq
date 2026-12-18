@@ -48,6 +48,7 @@ from tracereq.infrastructure.persistence.jira import SqlAlchemyJiraRepository
 from tracereq.infrastructure.persistence.links import SqlAlchemyLinkRepository
 from tracereq.infrastructure.persistence.matrix import matrix_area, matrix_snapshot
 from tracereq.infrastructure.persistence.projects import SqlAlchemyProjectRepository
+from tracereq.infrastructure.persistence.read_session import read_snapshot
 from tracereq.infrastructure.persistence.requirements import SqlAlchemyRequirementRepository
 from tracereq.infrastructure.persistence.revisions import SqlAlchemyRevisionRepository
 
@@ -72,6 +73,9 @@ class SqlAlchemyUnitOfWork:
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._session_factory = session_factory
+
+    def read_snapshot(self) -> AbstractContextManager[None]:
+        return read_snapshot(self._session)
 
     def matrix_snapshot(self, project_id: int) -> AbstractContextManager[MatrixSnapshot]:
         return matrix_snapshot(self._session_factory, project_id)
