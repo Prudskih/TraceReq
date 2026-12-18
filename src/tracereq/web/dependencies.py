@@ -23,7 +23,14 @@ from tracereq.domain.identity import Principal
 from tracereq.infrastructure.persistence.uow import SqlAlchemyUnitOfWork
 
 
-def get_uow(request: Request) -> Iterator[UnitOfWork]:
+async def reserve_db_request(request: Request) -> None:
+    # Wait without occupying threads needed by requests that already hold connections.
+    await request.state.before_response.enter_async_context(request.app.state.db_request_slots)
+
+
+def get_uow(
+    request: Request, _slot: Annotated[None, Depends(reserve_db_request)]
+) -> Iterator[UnitOfWork]:
     with SqlAlchemyUnitOfWork(request.app.state.session_factory) as uow:
         yield uow
 

@@ -1,11 +1,11 @@
 """Фабрика приложения — место сборки конкретных зависимостей."""
 
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from hashlib import sha256
 from pathlib import Path
 
-from anyio import create_task_group
+from anyio import Semaphore, create_task_group
 from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -34,7 +34,11 @@ from tracereq.infrastructure.opencode_analysis import (
 from tracereq.infrastructure.opencode_changes import OpenCodeChangeAnalyzer
 from tracereq.infrastructure.opencode_transport import OpenCodeTextGenerator
 from tracereq.infrastructure.persistence.archive_cleanup import clean_expired_archives
-from tracereq.infrastructure.persistence.database import create_database_engine
+from tracereq.infrastructure.persistence.database import (
+    MAX_OVERFLOW,
+    POOL_SIZE,
+    create_database_engine,
+)
 from tracereq.infrastructure.secrets import FernetIntegrationCipher
 from tracereq.settings import Settings
 from tracereq.web.dependencies import get_principal
@@ -76,6 +80,7 @@ def create_app(
         engine = create_database_engine(config)
         session_factory = sessionmaker(bind=engine, expire_on_commit=False)
         app.state.session_factory = session_factory
+        app.state.db_request_slots = Semaphore(POOL_SIZE + MAX_OVERFLOW)
         try:
             async with create_task_group() as tasks:
                 tasks.start_soon(clean_expired_archives, session_factory, engine.url)
@@ -141,10 +146,13 @@ def create_app(
     )
 
     @app.middleware('http')
-    async def private_responses(
+    async def handle_request(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        response = await call_next(request)
+        # Release admission when headers are ready, including for slow XLSX downloads.
+        async with AsyncExitStack() as stack:
+            request.state.before_response = stack
+            response = await call_next(request)
         if not request.url.path.startswith('/static/'):
             response.headers['Cache-Control'] = 'no-store'
         return response
