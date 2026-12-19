@@ -178,7 +178,7 @@ def setup_flow(app, client, login_client):
                     'fragment_ids': [source['code'][0]['id']],
                 }
             ]
-            if source['code']
+            if source.get('code')
             else [],
         }
         return httpx.Response(200, json={'data': {'text': json.dumps(result)}})

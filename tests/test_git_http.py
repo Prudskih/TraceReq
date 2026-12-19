@@ -160,7 +160,7 @@ def test_quality_analysis_uses_selected_branches_and_falls_back_per_repository(
         )
         model_inputs.append(material)
         assert PRIVATE_TOKEN not in prompt and SOURCE_URL not in prompt
-        fragments = material['source']['code']
+        fragments = material['source'].get('code', [])
         data = {
             'assessments': [
                 {
@@ -224,7 +224,9 @@ def test_quality_analysis_uses_selected_branches_and_falls_back_per_repository(
     fallback = client.post(endpoint, json={'git_branches': [{'repository_id': offline['id']}]})
     assert fallback.status_code == 200, fallback.text
     assert fallback.json()['git']['status'] == 'unavailable'
-    assert fallback.json()['code_risks'] == [] and model_inputs[-1]['source']['code'] == []
+    assert fallback.json()['code_risks'] == []
+    assert 'code' not in model_inputs[-1]['source']
+    assert 'code_risks' not in model_inputs[-1]['preliminary_report']
 
     skipped = client.post(endpoint, json={'git_branches': []})
     assert skipped.json()['git']['status'] == 'skipped'

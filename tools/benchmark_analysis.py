@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import replace
@@ -30,12 +31,14 @@ from tracereq.domain.change_analysis import (
     ChangeJiraIssue,
     ChangeRevision,
 )
+from tracereq.domain.git import CodeFragment
 from tracereq.infrastructure import opencode_prompt
 from tracereq.infrastructure.opencode_analysis import (
     OpenCodeAnalysisConfig,
     OpenCodeRequirementAnalyzer,
 )
 from tracereq.infrastructure.opencode_changes import OpenCodeChangeAnalyzer
+from tracereq.infrastructure.opencode_prompt import PromptOptions, prompt_options
 from tracereq.settings import Settings
 
 DATA = json.loads(Path(__file__).with_name('analysis_pairs.json').read_text(encoding='utf8'))
@@ -121,7 +124,16 @@ def measure(phase):
     return dict(rankings=rankings, relevant=relevant, hits=hits, recall_at_2=hits / relevant)
 
 
-def change_material():
+VARIANTS = {
+    'original': PromptOptions(),
+    'compact': PromptOptions(compact=True),
+    'titles': PromptOptions(strip_titles=True),
+    'git': PromptOptions(conditional_git=True),
+    'combined': PromptOptions(compact=True, strip_titles=True, conditional_git=True),
+}
+
+
+def change_material(scenario='changes'):
     before = ChangeRevision(
         AnalysisSource(1, 10, 100, 'Отчёт', 'Экспорт CSV.'),
         'Функциональное',
@@ -129,22 +141,42 @@ def change_material():
         'В работе',
         (1,),
     )
+    if scenario != 'changes':
+        shared = ' '.join(
+            f'Для подразделения {i} выгрузка включает номер заказа, сумму и дату оплаты.'
+            for i in range(1, 61)
+        )
+        before = replace(
+            before, source=replace(before.source, description=shared + ' Экспорт CSV.')
+        )
     after = replace(
-        before, source=replace(before.source, revision_id=101, description='Экспорт JSON.')
+        before,
+        source=replace(
+            before.source,
+            revision_id=101,
+            description=before.source.description.replace('CSV.', 'JSON.'),
+        ),
     )
     related = AnalysisSource(1, 20, 200, 'Загрузка', 'Читать CSV.')
     context, scope = AnalysisContextSelector(AnalysisContextPolicy()).select(
         after.source, (related,), reference=before.source
     )
     jira = ChangeJiraContext(True, (ChangeJiraIssue('SCRUM-1', 'Экспорт CSV', 'To Do'),))
-    return ChangeAnalysisInput(before, after, context, scope, jira)
+    code = ()
+    if scenario == 'long-code':
+        code = (CodeFragment(1, 1, 'export.py', 'def export(rows):\n    return write_csv(rows)'),)
+    return ChangeAnalysisInput(before, after, context, scope, jira, code)
 
 
-def live(config, phase, stream, only=None):
+def live(config, phase, stream, only=None, variant='original'):
     def run(key):
         timing = AnalysisTiming()
         record = dict(
-            id=key, phase=phase, model=config.model, kind='changes' if not key else 'requirement'
+            variant=variant,
+            id=key,
+            phase=phase,
+            model=config.model,
+            kind='changes' if not key else 'requirement',
         )
         with timing.collect(), analysis_stage('context'):
             if key:
@@ -153,7 +185,7 @@ def live(config, phase, stream, only=None):
                     expected=pair['expected'], context=[s.requirement_id for s in request.context]
                 )
             else:
-                request = change_material()
+                request = change_material(phase)
         if key:
             gateway = OpenCodeRequirementAnalyzer(config)
             analyzer = ReviewedRequirementAnalyzer(gateway, gateway)
@@ -161,13 +193,18 @@ def live(config, phase, stream, only=None):
             gateway = OpenCodeChangeAnalyzer(config)
             analyzer = ReviewedChangeAnalyzer(gateway, gateway)
         try:
-            with timing.collect():
+            with timing.collect(), prompt_options(VARIANTS[variant]):
                 report = analyzer.analyze(request)
             if key:
                 record['findings'] = [
                     dict(requirement_id=f.requirement_id, kind=f.kind, quote_count=len(f.quotes))
                     for f in report.relations
                 ]
+            else:
+                record['changes'] = len(report.changes)
+                record['code_risks'] = [risk.kind for risk in report.code_risks]
+                record['jira_impacts'] = len(report.jira_impacts)
+                record['requirement_impacts'] = len(report.requirement_impacts)
         except (AnalysisResultRejected, AnalysisUnavailable) as exc:
             record['error'] = type(exc).__name__
         record.update(timing.snapshot())
@@ -176,7 +213,7 @@ def live(config, phase, stream, only=None):
 
     cases = (
         [0]
-        if phase == 'changes'
+        if phase not in PHASES
         else [p['id'] for p in DATA['pairs'] if not only or p['id'] in only]
     )
     with instructions(phase), ThreadPoolExecutor(max_workers=2) as pool:
@@ -246,20 +283,101 @@ def summarize(records):
     )
 
 
+def compare_series(records):
+    """Compare successful paired reports only, retaining every failed attempt separately."""
+    groups = {}
+    errors = {}
+    models, methods = set(), set()
+    for row in records:
+        variant = row.get('variant', 'original')
+        if 'error' in row:
+            errors.setdefault(variant, Counter())[row['error']] += 1
+            continue
+        phase = row.get('phase', 'changes' if row['kind'] == 'changes' else 'retrieval')
+        group = groups.setdefault(phase, {}).setdefault(variant, {})
+        if row['id'] in group:
+            raise ValueError(f'Duplicate successful report: {phase}/{variant}/{row["id"]}')
+        group[row['id']] = row
+        models.add(row['model'])
+        for stage in ('analyzer', 'reviewer'):
+            methods.add(row['usage'][stage]['method'])
+    if len(models) != 1 or len(methods) != 1:
+        raise ValueError('Use one model and one token counting method per comparison')
+
+    def cost(row):
+        return sum(p['input_tokens'] + p['output_tokens'] for p in row['usage'].values())
+
+    result = {}
+    for phase, variants in groups.items():
+        original = variants['original']
+        totals = result[phase] = {}
+        for variant, cases in variants.items():
+            if cases.keys() != original.keys():
+                raise ValueError(f'Incomplete series: {phase}/{variant}')
+            for key, case in cases.items():
+                if any(case.get(k) != original[key].get(k) for k in ('expected', 'context')):
+                    raise ValueError(f'Different input: {phase}/{variant}/{key}')
+            rows = list(cases.values())
+            total = sum(map(cost, rows))
+            summary = totals[variant] = {
+                'reports': len(rows),
+                'tokens': total,
+                'median_tokens': median(map(cost, rows)),
+                'saved_pct': round(100 * (1 - total / sum(map(cost, original.values()))), 2),
+                'cheaper_reports': sum(cost(row) < cost(original[k]) for k, row in cases.items()),
+                'median_seconds': round(median(r['total_ms'] for r in rows) / 1000, 2),
+                'passes': {
+                    stage: {
+                        metric: sum(r['usage'][stage][metric] for r in rows)
+                        for metric in ('input_tokens', 'output_tokens', 'request_bytes')
+                    }
+                    for stage in ('analyzer', 'reviewer')
+                },
+            }
+            if phase == 'retrieval':
+                relevant = [r for r in rows if r['expected'] != 'compatible']
+                summary['recall_at_2'] = (
+                    sum(r['id'] in r['context'][:2] for r in relevant) / len(relevant)
+                    if relevant
+                    else None
+                )
+                quality = summarize(rows)
+                for key in (
+                    'hits',
+                    'missed',
+                    'false_positives',
+                    'other_pairs',
+                    'validated_relation_quotes',
+                ):
+                    summary[key] = quality[key]
+            else:
+                for key in ('changes', 'jira_impacts', 'requirement_impacts', 'code_risks'):
+                    summary[key] = rows[0].get(key)
+    return dict(model=models.pop(), method=methods.pop(), failed_attempts=errors, series=result)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         '--live',
-        choices=(*PHASES, 'changes'),
+        choices=(*PHASES, 'changes', 'long', 'long-code'),
         help='Run one phase with the configured OpenCode (up to 24 calls)',
     )
     mode.add_argument('--summarize', type=Path, help='Read JSONL output of one phase')
+    mode.add_argument('--compare', type=Path, nargs='+', help='Compare stage 14 JSONL files')
+    parser.add_argument('--variant', choices=VARIANTS, default='original')
     parser.add_argument('--only', type=int, nargs='+', choices=range(1, len(DATA['pairs']) + 1))
     args = parser.parse_args()
-    if args.live == 'changes' and args.only:
+    if args.live not in PHASES and args.only:
         parser.error('--only applies to labelled requirement pairs')
-    if args.summarize:
+    if args.compare:
+        records = []
+        for path in args.compare:
+            with path.open(encoding='utf-8-sig') as stream:
+                records.extend(json.loads(line) for line in stream if line.strip())
+        print(json.dumps(compare_series(records), indent=2))
+    elif args.summarize:
         with args.summarize.open(encoding='utf-8-sig') as stream:
             print(json.dumps(summarize([json.loads(line) for line in stream if line.strip()])))
     elif args.live:
@@ -272,7 +390,7 @@ def main():
             max_input_bytes=settings.analysis_request_max_bytes,
             max_preliminary_bytes=settings.analysis_preliminary_max_bytes,
         )
-        live(config, args.live, sys.stdout, args.only)
+        live(config, args.live, sys.stdout, args.only, args.variant)
     else:
         print(json.dumps({phase: measure(phase) for phase in PHASES[:2]}))
 

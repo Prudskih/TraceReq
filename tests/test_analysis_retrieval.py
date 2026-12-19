@@ -131,7 +131,14 @@ def test_live_benchmark_records_only_metrics_and_supports_legacy_quotes(monkeypa
             with analysis_stage(stage):
                 record_generation('PRIVATE', 'PRIVATE', 100, (10, 5))
         relation = SimpleNamespace(requirement_id=1, kind='duplicate', quotes=['PRIVATE'])
-        return SimpleNamespace(relations=[relation], summary='PRIVATE')
+        return SimpleNamespace(
+            relations=[relation],
+            summary='PRIVATE',
+            changes=[],
+            code_risks=[],
+            jira_impacts=[],
+            requirement_impacts=[],
+        )
 
     for name in ('ReviewedRequirementAnalyzer', 'ReviewedChangeAnalyzer'):
         monkeypatch.setattr(benchmark[name], 'analyze', analyze)

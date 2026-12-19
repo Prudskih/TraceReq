@@ -23,7 +23,9 @@ class OpenCodeRequirementAnalyzer:
         return self._generate(prompt(request))
 
     def review(self, request: AnalysisInput, candidate: AnalysisReport) -> AnalysisReport:
-        data = checked_report_data(candidate, self._budget.max_preliminary_bytes)
+        data = checked_report_data(
+            candidate, self._budget.max_preliminary_bytes, has_code=bool(request.code)
+        )
         return self._generate(prompt(request, data))
 
     def _generate(self, text: str) -> AnalysisReport:

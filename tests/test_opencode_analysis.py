@@ -25,11 +25,18 @@ from tracereq.domain.analysis import (
     RequirementFacts,
 )
 from tracereq.domain.errors import InvalidInput
+from tracereq.domain.git import CodeFragment
 from tracereq.infrastructure.opencode_analysis import (
     OpenCodeAnalysisConfig,
     OpenCodeRequirementAnalyzer,
 )
-from tracereq.infrastructure.opencode_prompt import checked_report_data, prompt, request_body
+from tracereq.infrastructure.opencode_prompt import (
+    PromptOptions,
+    checked_report_data,
+    prompt,
+    prompt_options,
+    request_body,
+)
 from tracereq.infrastructure.opencode_transport import OpenCodeTextGenerator
 
 REQUEST = AnalysisInput(
@@ -293,15 +300,19 @@ def test_preliminary_report_over_reserve_stops_before_reviewer():
     assert len(calls) == 1
 
 
-def test_embedded_report_size_matches_actual_wire_delta():
+@pytest.mark.parametrize('code', [(), (CodeFragment(1, 1, 'export.py', 'export()'),)])
+@pytest.mark.parametrize('options', [PromptOptions(), PromptOptions(True, True, True)])
+def test_embedded_report_size_matches_actual_wire_delta(code, options):
     candidate = report('Ё "\\\n')
-    before = request_body('openai', 'gpt-6.2-sol', prompt(REQUEST, {}))
-    data = checked_report_data(candidate, 32_000)
-    after = request_body('openai', 'gpt-6.2-sol', prompt(REQUEST, data))
-    limit = len(after) - (len(before) - 2)
-    assert checked_report_data(candidate, limit) == data
-    with pytest.raises(AnalysisResultRejected):
-        checked_report_data(candidate, limit - 1)
+    request = replace(REQUEST, code=code)
+    with prompt_options(options):
+        before = request_body('openai', 'gpt-6.2-sol', prompt(request, {}))
+        data = checked_report_data(candidate, 32_000, has_code=bool(code))
+        after = request_body('openai', 'gpt-6.2-sol', prompt(request, data))
+        limit = len(after) - (len(before) - 2)
+        assert checked_report_data(candidate, limit, has_code=bool(code)) == data
+        with pytest.raises(AnalysisResultRejected):
+            checked_report_data(candidate, limit - 1, has_code=bool(code))
 
 
 @pytest.mark.parametrize(

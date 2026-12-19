@@ -23,7 +23,9 @@ class OpenCodeChangeAnalyzer:
     def review(
         self, request: ChangeAnalysisInput, candidate: ChangeAnalysisReport
     ) -> ChangeAnalysisReport:
-        data = checked_report_data(candidate, self._budget.max_preliminary_bytes)
+        data = checked_report_data(
+            candidate, self._budget.max_preliminary_bytes, has_code=bool(request.code)
+        )
         return self._generate(prompt(request, data))
 
     def _generate(self, text: str) -> ChangeAnalysisReport:
