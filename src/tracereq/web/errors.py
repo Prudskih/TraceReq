@@ -1,9 +1,8 @@
 """Единый формат ошибок без раскрытия SQL и внутренних исключений клиенту."""
 
 import logging
-from collections.abc import Mapping
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
@@ -36,25 +35,8 @@ def application_status(exc: ApplicationError) -> int:
     return status
 
 
-def error_response(
-    request: Request, status: int, message: str, headers: Mapping[str, str] | None = None
-) -> Response:
-    path = request.url.path
-    if (
-        status == 404
-        and request.method == 'GET'
-        and 'text/html' in request.headers.get('accept', '')
-        and path != '/api'
-        and not path.startswith(('/api/', '/static/'))
-    ):
-        return request.app.state.templates.TemplateResponse(
-            request=request, name='404.html', status_code=404, headers=headers
-        )
-    return JSONResponse({'error': message}, status_code=status, headers=headers)
-
-
-async def application_error(request: Request, exc: ApplicationError) -> Response:
-    return error_response(request, application_status(exc), str(exc))
+async def application_error(_request: Request, exc: ApplicationError) -> JSONResponse:
+    return JSONResponse({'error': str(exc)}, status_code=application_status(exc))
 
 
 async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -64,8 +46,10 @@ async def validation_error(_request: Request, exc: RequestValidationError) -> JS
     return JSONResponse({'error': '; '.join(messages)}, status_code=422)
 
 
-async def http_error(request: Request, exc: HTTPException) -> Response:
-    return error_response(request, exc.status_code, str(exc.detail), exc.headers)
+async def http_error(_request: Request, exc: HTTPException) -> JSONResponse:
+    return JSONResponse(
+        {'error': str(exc.detail)}, status_code=exc.status_code, headers=exc.headers
+    )
 
 
 async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
