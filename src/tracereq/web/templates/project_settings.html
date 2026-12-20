@@ -2,7 +2,15 @@
 {% block title %}Настройки проекта — TraceReq{% endblock %}
 {% block content %}
 <header class="trq-page-header"><h1>Настройки проекта</h1><button type="button" class="btn btn-secondary" id="editProjectSettings">Редактировать</button></header>
-<section class="trq-setting-section">
+{% if principal.session.is_system_admin %}
+<div class="trq-settings-nav" role="navigation" aria-label="Разделы настроек">
+  <a href="#generalSettings">Основное</a>
+  <a href="#openCodeSettings">Анализ ИИ</a>
+  <a href="#gitSettings">Репозитории Git</a>
+  <a href="#jiraSettings">Jira Cloud</a>
+</div>
+{% endif %}
+<section class="trq-setting-section" id="generalSettings">
   <h2>Основное</h2>
   <div id="projectSettingsRead">
     <dl><div class="trq-property"><dt>Название проекта</dt><dd id="projectSettingsName">{{ project.name }}</dd></div><div class="trq-property"><dt>Описание</dt><dd id="projectSettingsDescription">{{ project.description or 'Описание не задано' }}</dd></div></dl>

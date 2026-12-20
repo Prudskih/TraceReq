@@ -1,3 +1,4 @@
+{% from 'icons.html' import brand %}
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -6,12 +7,12 @@
   <title>Вход — TraceReq</title>
   <link rel="stylesheet" href="{{ static_url(request, 'css/style.css') }}">
 </head>
-<body>
-  <main class="container">
-    <header><h1>TraceReq</h1><p>Управление требованиями и трассировкой</p></header>
-    <section class="requirement-card">
-      <h2>Вход в систему</h2>
-      <p>Войдите с учётной записью, созданной администратором.</p>
+<body class="trq-login">
+  <main>
+    <div class="trq-brand">{{ brand() }}</div>
+    <section>
+      <h1>Управление требованиями и трассировкой</h1>
+      <p>Для входа используйте учётную запись, которую создал администратор</p>
       {% if error %}<p role="alert">{{ error }}</p>{% endif %}
       <a class="btn btn-primary" href="/auth/login">Войти</a>
     </section>

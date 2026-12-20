@@ -49,6 +49,7 @@ test('page requests preserve filters while type counters span all types', async 
     respond(requests[1], {total: 105, types: {4: 100, 5: 5}, pending_count: 105});
     await loaded;
     assert.equal(run('requirementTotal'), 100);
+    assert.equal(element('requirementTotal').textContent, '100');
     assert.equal(element('pendingDecisionCount').textContent, 105);
     assert.equal(JSON.parse([...storage.values()][0]).type, '4');
 });
@@ -65,6 +66,7 @@ test('late responses and late errors cannot replace a newer search', async () =>
     respond(requests[1], {});
     await oldLoad;
     assert.equal(run('allRequirements[0].id'), 22);
+    assert.equal(element('requirementTotal').textContent, '1');
     assert.equal(element('requirementListError').hidden, true);
 });
 

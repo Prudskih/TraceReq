@@ -26,18 +26,26 @@ window.RequirementWorkspace = (() => {
     }
     function rememberWidth(width) { try { localStorage.setItem(widthKey, String(width)); } catch (_) {} }
     function fitHeight() {
-        if (!full && current) root().style.setProperty('--card-height', `${Math.max(300, window.innerHeight - Math.max(66, root().getBoundingClientRect().top) - 16)}px`);
+        if (!full && current) root().style.setProperty('--card-height', `${Math.max(300, window.innerHeight - Math.max(72, root().getBoundingClientRect().top) - 16)}px`);
+    }
+    function maxCardWidth() {
+        // Оставляем списку 440 px и промежуток до карточки.
+        return Math.max(360, document.getElementById('requirementLayout').clientWidth - 440 - 16);
     }
     function resize(width) {
         const layout = document.getElementById('requirementLayout');
-        const max = Math.max(360, layout.getBoundingClientRect().width - 440);
+        const max = maxCardWidth();
         const value = Math.min(Math.max(360, width), max);
-        layout.style.setProperty('--detail-width', `${value}px`); return value;
+        layout.style.setProperty('--detail-width', `${value}px`);
+        const handle = root().querySelector('.trq-card-resize');
+        handle?.setAttribute('aria-valuemax', String(max));
+        handle?.setAttribute('aria-valuenow', String(Math.round(value)));
+        return value;
     }
     function show() {
         root().hidden = false;
         document.getElementById('requirementLayout').classList.add('has-requirement');
-        let width = 470; try { width = Number(localStorage.getItem(widthKey)) || width; } catch (_) {}
+        let width = 480; try { width = Number(localStorage.getItem(widthKey)) || width; } catch (_) {}
         if (!full) { resize(width); fitHeight(); }
     }
     function dirty() { return !!(form || linkForm)?.isDirty(); }
@@ -77,11 +85,16 @@ window.RequirementWorkspace = (() => {
     function shell(id) {
         const ctx = {id, tab:'description', revisions:[], rounds:[], generation:0, readyTabs:new Set()}; current = ctx; form = null; linkForm = null;
         if (full) document.title = `${id ? `Требование #${id}` : 'Создать требование'} — TraceReq`;
-        show(); root().replaceChildren();
+        show(); root().replaceChildren(); root().scrollTop = 0;
         if (!full) {
+            selectedRequirementId = id;
+            document.querySelectorAll('.trq-requirements-table tbody tr').forEach(row =>
+                row.classList.toggle('selected', row.dataset.requirementId === String(id)));
             const handle = node('div', undefined, root(), 'trq-card-resize'); handle.tabIndex = 0; handle.setAttribute('role', 'separator'); handle.setAttribute('aria-label', 'Ширина карточки'); handle.setAttribute('aria-orientation', 'vertical');
-            handle.setAttribute('aria-valuemin', '360'); handle.setAttribute('aria-valuemax', String(Math.max(360, document.getElementById('requirementLayout').getBoundingClientRect().width - 440))); handle.setAttribute('aria-valuenow', String(Math.round(root().getBoundingClientRect().width)));
-            const update = width => { const value = resize(width); handle.setAttribute('aria-valuenow', String(Math.round(value))); rememberWidth(value); };
+            handle.setAttribute('aria-valuemin', '360');
+            handle.setAttribute('aria-valuemax', String(maxCardWidth()));
+            handle.setAttribute('aria-valuenow', String(Math.round(root().getBoundingClientRect().width)));
+            const update = width => rememberWidth(resize(width));
             handle.onpointerdown = event => { event.preventDefault(); handle.setPointerCapture(event.pointerId); handle.onpointermove = move => update(root().getBoundingClientRect().right - move.clientX); };
             handle.onpointerup = event => { handle.releasePointerCapture(event.pointerId); handle.onpointermove = null; };
             handle.onlostpointercapture = () => { handle.onpointermove = null; };
@@ -90,7 +103,7 @@ window.RequirementWorkspace = (() => {
         const header = node('header', undefined, root(), 'trq-card-header');
         ctx.heading = node(full ? 'h1' : 'h2', id ? `Требование #${id}` : 'Создать требование', header);
         ctx.heading.tabIndex = -1;
-        ctx.heading.focus();
+        ctx.heading.focus({preventScroll: !full && getComputedStyle(root()).position === 'sticky'});
         const tools = node('div', undefined, header, 'trq-card-tools');
         ctx.tools = tools;
         if (trail.length) action(`Назад к #${trail.at(-1).id}`, tools, async () => {
@@ -175,10 +188,6 @@ window.RequirementWorkspace = (() => {
             await RequirementDiscussion.mount(ctx.comments, id);
             if (current !== ctx) return false;
             if (options.edit) await edit(options.draft);
-            if (!full) {
-                if (typeof selectedRequirementId !== 'undefined') selectedRequirementId = id;
-                document.querySelectorAll('.trq-requirements-table tr').forEach(row => row.classList.toggle('selected', row.dataset.requirementId === String(id)));
-            }
             return true;
         } catch (error) {
             if (current === ctx) {
@@ -213,15 +222,20 @@ window.RequirementWorkspace = (() => {
         ctx.readyTabs.clear(); ++ctx.generation; ctx.viewer.replaceChildren();
         const content = revision.content;
         const type = ctx.types.find(item => item.id === content.requirement_type_id);
-        const badge = node('span', type?.short_label || content.requirement_type, ctx.viewer, 'trq-type-badge');
+        const heading = node('div', undefined, ctx.viewer, 'trq-title-group');
+        const badge = node('span', type?.short_label || content.requirement_type, heading, 'trq-type-badge');
         if (/^#[0-9a-f]{6}$/i.test(type?.color || '')) badge.style.setProperty('--type-color', type.color);
         badge.title = content.requirement_type;
-        node('h3', content.title, ctx.viewer, 'trq-card-title');
+        node('h3', content.title, heading, 'trq-card-title');
         const isActive = revision.id === ctx.req.active_revision_id;
         const historical = revision.id !== ctx.proposal.head_revision_id;
         const kind = isActive ? 'Действующая редакция' : historical ? 'Прежняя редакция' : 'Предлагаемая редакция';
-        node('p', `${kind} №${revision.number} · ID ${revision.id} · Предложение #${ctx.proposal.id}`, ctx.viewer, isActive ? 'trq-revision-active' : 'trq-revision-proposed');
-        node('p', `Статус: ${content.status} · ${historical ? 'Предложение сейчас' : 'Согласование'}: ${states[ctx.proposal.review_state] || 'Не начато'}`, ctx.viewer, 'trq-card-status');
+        const source = ctx.version.value === 'active' ? ` · Предложение #${ctx.proposal.id}` : '';
+        node('p', `${kind} №${revision.number} · ID ${revision.id}${source}`, ctx.viewer, isActive ? 'trq-revision-active' : 'trq-revision-proposed');
+        const status = node('div', undefined, ctx.viewer, 'trq-card-status');
+        node('strong', content.status, node('span', 'Статус ', status));
+        const review = node('span', historical ? 'Предложение сейчас ' : 'Согласование ', status);
+        node('strong', states[ctx.proposal.review_state] || 'Не начато', review);
         const hint = RequirementVersions.nextStep(ctx.proposal, revision, ctx.rounds, window.CURRENT_PROJECT_PERMISSIONS, isActive);
         if (hint) node('p', hint, ctx.viewer, 'trq-next-step');
         if ((window.CURRENT_PROJECT_PERMISSIONS || []).includes('analyze_requirement')) {
@@ -236,7 +250,7 @@ window.RequirementWorkspace = (() => {
         }
         if (ctx.version.value !== 'active') node('p', `Предложение #${ctx.proposal.id} · ${ctx.proposal.creator_name} · ${date(ctx.proposal.created_at)}`, ctx.viewer, 'trq-card-meta');
         const actions = node('div', undefined, ctx.viewer, 'trq-card-actions');
-        action('Скопировать ссылку на редакцию', actions, async () => {
+        const copy = action('Копировать ссылку', actions, async () => {
             const url = RequirementVersions.link(window.location.origin, window.CURRENT_PROJECT_ID, ctx.id, revision.id);
             try {
                 await navigator.clipboard.writeText(url);
@@ -249,6 +263,7 @@ window.RequirementWorkspace = (() => {
                 field.readOnly = true; field.value = url; field.select();
             }
         });
+        copy.setAttribute('aria-label', 'Скопировать ссылку на редакцию');
         const graphLink = node('a', 'Граф связей', actions, 'btn btn-secondary'); graphLink.href = `/project/${window.CURRENT_PROJECT_ID}?view=mindmap&requirement=${ctx.id}`;
         const reason = ctx.version.value === 'active' ? 'Выберите предложение для редактирования. Для изменения действующей редакции создайте предложение.' : RequirementForm.editReason(ctx.req, ctx.proposal, revision, ctx.rounds);
         if (RequirementForm.canEdit(ctx.req)) {

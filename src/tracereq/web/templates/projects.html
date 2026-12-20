@@ -1,10 +1,10 @@
 {% extends 'base.html' %}
 {% block title %}Проекты — TraceReq{% endblock %}
 {% block content %}
-<header class="trq-page-header"><h1>Проекты</h1>{% if can_create_projects %}<button class="btn btn-primary" id="btnCreate" type="button">Создать проект</button>{% endif %}</header>
-<div class="trq-toolbar"><input class="trq-search" id="projectSearch" type="search" aria-label="Поиск проектов" placeholder="Название или описание проекта"></div>
+<header class="trq-page-header"><h1>Проекты</h1>{% if can_create_projects %}<button class="btn btn-primary" id="btnCreate" type="button">{{ icon('plus') }}Создать проект</button>{% endif %}</header>
+<div class="trq-toolbar"><label class="trq-search-field">{{ icon('search') }}<input class="trq-search" id="projectSearch" type="search" aria-label="Поиск проектов" placeholder="Название или описание проекта"></label></div>
 <div id="projectsGrid" aria-live="polite"></div>
-<dialog class="project-modal-backdrop" id="modalBackdrop" aria-hidden="true" aria-labelledby="modalTitle">
+<dialog class="project-modal-dialog" id="modalBackdrop" aria-hidden="true" aria-labelledby="modalTitle">
   <form class="project-modal" id="projectForm">
     <div class="project-modal-header"><h2 id="modalTitle">Проект</h2><button class="btn btn-secondary" id="btnCloseModal" type="button">Закрыть</button></div>
     <div class="project-modal-body"><div class="field"><label for="projectName">Название *</label><input id="projectName" maxlength="200" type="text" required></div><div class="field"><label for="projectDesc">Описание</label><textarea id="projectDesc" rows="4"></textarea></div><div class="error-text" id="modalError" role="alert" hidden></div></div>

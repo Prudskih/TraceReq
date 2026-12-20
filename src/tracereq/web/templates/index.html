@@ -1,82 +1,59 @@
 {% extends 'base.html' %}
-{% block title %}{% if new_requirement|default(false) %}Создать требование{% elif requirement_id is defined %}Требование #{{ requirement_id }}{% else %}Требования{% endif %} — TraceReq{% endblock %}
+{% set initial = current_view if current_view in ['matrix', 'mindmap'] else 'grid' %}
+{% set heading = {'grid': 'Требования', 'matrix': 'Матрица трассировки', 'mindmap': 'Граф связей'}[initial] %}
+{% block title %}{% if new_requirement|default(false) %}Создать требование{% elif requirement_id is defined %}Требование #{{ requirement_id }}{% else %}{{ heading }}{% endif %} — TraceReq{% endblock %}
 {% block content %}
 <div class="project-workspace{% if full_requirement|default(false) %} trq-full-requirement{% endif %}">
-        <header class="app-header" {% if full_requirement|default(false) %}hidden{% endif %}>
-
-            <h1 id="workspaceViewTitle">Требования</h1>
-            <div class="header-actions">
-                <button id="addRequirementBtn" class="btn btn-primary" {% if 'create_requirement' not in permissions and 'suggest_requirement' not in permissions %}hidden{% endif %}>Создать требование</button>
-                <div class="view-switcher" hidden>
-                    <button id="gridViewBtn" class="btn btn-view active">Сетка</button>
-                    <button id="matrixViewBtn" class="btn btn-view">Таблица пересечений</button>
-                    <button id="mindMapViewBtn" class="btn btn-view">Mind Map</button>
-                </div>
-                <div class="export-actions">
-                    <button id="exportMatrixBtn" class="btn btn-secondary" {% if 'export_matrix' not in permissions %}hidden{% endif %}>Экспорт XLSX</button>
-                </div>
-            </div>
-        </header>
-
-        <!-- Представление сетки -->
-        <div id="requirementLayout" class="trq-requirement-layout">
-        <div id="gridView" class="view-container active" {% if full_requirement|default(false) %}hidden{% endif %}>
-            <div class="grid-container">
-                <div class="trq-pending-notice" id="pendingDecisionNotice" hidden><span>Ожидают вашего решения: <strong id="pendingDecisionCount">0</strong></span><button type="button" class="trq-text-button" id="showPendingDecisions">Показать</button></div>
-                <div class="filters-bar">
-                    <label class="trq-requirement-search" for="requirementSearch"><span>Поиск по всему проекту</span><input id="requirementSearch" type="search" placeholder="Идентификатор, название, описание"></label>
-                    <select id="filterType" hidden aria-label="Тип требований"><option value="">Все типы</option></select>
-                    <div class="filter-group">
-                        <label for="filterStatus">Статус</label>
-                        <select id="filterStatus">
-                            <option value="">Все статусы</option>
-                            <option value="Черновик">Черновик</option>
-                            <option value="В работе">В работе</option>
-                            <option value="На проверке">На проверке</option>
-                            <option value="Утверждено">Утверждено</option>
-                            <option value="Отклонено">Отклонено</option>
-                        </select>
-                    </div>
-                    <div class="filter-group">
-                        <label for="filterPriority">Приоритет</label>
-                        <select id="filterPriority">
-                            <option value="">Все приоритеты</option>
-                            <option value="Низкий">Низкий</option>
-                            <option value="Средний">Средний</option>
-                            <option value="Высокий">Высокий</option>
-                            <option value="Критический">Критический</option>
-                        </select>
-                    </div>
-                    <button type="button" class="btn btn-secondary" id="pendingDecisionFilter" aria-pressed="false" {% if 'decide_approval' not in permissions %}hidden{% endif %}>Требуется моё решение</button>
-                    <button id="resetFiltersBtn" class="btn btn-secondary btn-small">Сбросить фильтры</button>
-                </div>
-                <h2 class="trq-list-title" id="requirementListTitle">Требования</h2><p id="requirementListError" class="error-text" role="alert" hidden></p>
-                <p id="requirementListStatus" role="status" class="trq-list-status">Загрузка требований…</p>
-                <div id="requirementsGrid" class="trq-requirement-list">
-                    <!-- Сетка требований будет загружена через JavaScript -->
-                </div>
-            </div>
-        </div>
-
-        <!-- Представление таблицы пересечений -->
-        <div id="matrixView" class="view-container">
-            <div class="matrix-container">
-                <div id="matrixTable" class="matrix-table-wrapper">
-                    <!-- Таблица пересечений будет загружена через JavaScript -->
-                </div>
-            </div>
-        </div>
-
-        <!-- Представление Mind Map -->
-        <div id="mindMapView" class="view-container">
-            <div class="mindmap-container">
-                <div id="mindMapNetwork" class="trq-graph-root"></div>
-            </div>
-        </div>
-        <section id="requirementWorkspace" class="trq-requirement-card" aria-label="Карточка требования" hidden></section>
-        </div>
+  <header class="app-header" {% if full_requirement|default(false) %}hidden{% endif %}>
+    <h1 id="workspaceViewTitle">{{ heading }}</h1>
+    <div class="header-actions">
+      <button id="addRequirementBtn" class="btn btn-primary" {% if initial != 'grid' or ('create_requirement' not in permissions and 'suggest_requirement' not in permissions) %}hidden{% endif %}>{{ icon('plus') }}Создать требование</button>
+      <div class="export-actions" {% if initial != 'matrix' or 'export_matrix' not in permissions %}hidden{% endif %}>
+        <button id="exportMatrixBtn" class="btn btn-secondary">Экспорт XLSX</button>
+      </div>
     </div>
-
+  </header>
+  <div class="trq-list-filters" {% if initial != 'grid' or full_requirement|default(false) %}hidden{% endif %}>
+    <div class="trq-pending-notice" id="pendingDecisionNotice" hidden>
+      <span>Ожидают вашего решения <strong id="pendingDecisionCount">0</strong></span>
+      <button type="button" class="trq-text-button" id="showPendingDecisions">Показать</button>
+    </div>
+    <div class="filters-bar" role="search" aria-label="Поиск требований">
+      <label class="trq-search-field" for="requirementSearch">
+        {{ icon('search') }}
+        <input id="requirementSearch" type="search" aria-label="Поиск требований по ID, названию или описанию" placeholder="ID, название или описание">
+      </label>
+      <select id="filterType" hidden aria-label="Тип требований"><option value="">Все типы</option></select>
+      <select id="filterStatus" aria-label="Статус"><option value="">Все статусы</option></select>
+      <select id="filterPriority" aria-label="Приоритет"><option value="">Все приоритеты</option></select>
+      <button type="button" class="btn" id="pendingDecisionFilter" aria-pressed="false" {% if 'decide_approval' not in permissions %}hidden{% endif %}>{{ icon('clock') }}Требуется моё решение</button>
+      <button type="button" class="trq-text-button" id="resetFiltersBtn">Сбросить фильтры</button>
+    </div>
+  </div>
+  <div id="requirementLayout" data-view="{{ initial }}" class="trq-requirement-layout">
+    <div id="gridView" class="view-container{% if initial == 'grid' %} active{% endif %}" {% if full_requirement|default(false) %}hidden{% endif %}>
+      <div class="grid-container">
+        <div class="trq-list-heading">
+          <h2 id="requirementListTitle">Требования</h2>
+          <span id="requirementTotal" aria-live="polite"></span>
+        </div>
+        <p id="requirementListError" class="error-text" role="alert" hidden></p>
+        <p id="requirementListStatus" role="status" class="trq-list-status">Загрузка требований…</p>
+        <div id="requirementsGrid" class="trq-requirement-list"></div>
+        <div id="requirementPager"></div>
+        <template id="linksIcon">{{ icon('link') }}</template>
+        <template id="decisionIcon">{{ icon('clock') }}</template>
+      </div>
+    </div>
+    <div id="matrixView" class="view-container{% if initial == 'matrix' %} active{% endif %}">
+      <div id="matrixTable"></div>
+    </div>
+    <div id="mindMapView" class="view-container{% if initial == 'mindmap' %} active{% endif %}">
+      <div id="mindMapNetwork" class="trq-graph-root"></div>
+    </div>
+    <section id="requirementWorkspace" class="trq-requirement-card" aria-label="Карточка требования" hidden></section>
+  </div>
+</div>
 {% endblock %}
 {% block scripts %}
 <script>

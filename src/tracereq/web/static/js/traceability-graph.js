@@ -19,7 +19,9 @@ window.TraceabilityGraph = (() => {
         const typeLabel=node('label','Тип требования',toolbar,'field'),type=node('select',undefined,typeLabel);
         const linkLabel=node('label','Тип связи',toolbar,'field'),linkType=node('select',undefined,linkLabel);
         const controls=node('div',undefined,root,'trq-graph-actions');
-        button('−',controls,()=>zoom(.8));button('+',controls,()=>zoom(1.25));const scaleLabel=node('span','100%',controls);
+        button('−', controls, () => zoom(.8)).setAttribute('aria-label', 'Уменьшить масштаб');
+        const scaleLabel = node('span', '100%', controls);
+        button('+', controls, () => zoom(1.25)).setAttribute('aria-label', 'Увеличить масштаб');
         button('Вписать граф',controls,fit);const rebuild=button('Перестроить',controls,()=>settle(null,true));
         let fullLink=null;if(!full){fullLink=node('a','Открыть полный граф',controls,'btn btn-secondary');fullLink.href=`/project/${window.CURRENT_PROJECT_ID}/graph`;}
         const status=node('p','Загрузка графа…',root,'trq-trace-status');status.setAttribute('role','status');
@@ -38,7 +40,7 @@ window.TraceabilityGraph = (() => {
         function world(x,y){return{x:(x-width/2)/view.scale+view.x,y:(y-height/2)/view.scale+view.y};}
         function fit(){if(!shown.nodes.length)return;let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;for(const item of shown.nodes){const p=positions.get(item.id);minX=Math.min(minX,p.x);maxX=Math.max(maxX,p.x);minY=Math.min(minY,p.y);maxY=Math.max(maxY,p.y);}view={x:(minX+maxX)/2,y:(minY+maxY)/2,scale:Math.max(.001,Math.min(1.3,(width-80)/(maxX-minX+180),(height-80)/(maxY-minY+90)))};save();schedule();}
         function zoom(factor,x=width/2,y=height/2){++layoutGeneration;const before=world(x,y);view.scale=Math.max(.001,Math.min(4,view.scale*factor));const after=world(x,y);view.x+=before.x-after.x;view.y+=before.y-after.y;save();schedule();}
-        function apply(){++layoutGeneration;hover=null;hoverEdge=null;canvas.title='';shown=model().visible(graph,type.value,linkType.value);visibleAdjacent=model().index({requirements:shown.nodes,links:shown.links}).adjacent;status.textContent=`${full?'Полный':'Локальный'} граф · ${shown.nodes.length} из ${graph.nodes.size} требований · ${shown.links.length} связей${type.value||linkType.value?' · Показана часть графа':''}`;save();schedule();}
+        function apply(){++layoutGeneration;hover=null;hoverEdge=null;canvas.title='';shown=model().visible(graph,type.value,linkType.value);visibleAdjacent=model().index({requirements:shown.nodes,links:shown.links}).adjacent;status.textContent=`${full?'Полный':'Локальный'} граф · Требования ${shown.nodes.length} из ${graph.nodes.size} · Связи ${shown.links.length}${type.value||linkType.value?' · Показана часть графа':''}`;save();schedule();}
         type.onchange=apply;linkType.onchange=apply;
         async function settle(movable,fitAfter=false){if(movable&&!movable.size){if(fitAfter)fit();return;}const token=++layoutGeneration;rebuild.disabled=true;let stable=0;try{for(let i=0;i<(graph.nodes.size>5000?24:64);i++){if(token!==layoutGeneration)return;const movement=model().step(graph,positions,movable,1-i/80);schedule();if(movement<.5)stable++;else stable=0;if(stable>3)break;if(i%2===0)await new Promise(resolve=>requestAnimationFrame(resolve));}if(token===layoutGeneration){save();if(fitAfter)fit();}}finally{rebuild.disabled=false;}}
         function merge(data,replace=false,around=null){if(replace){graph=model().index(data);expanded.clear();}else graph=model().index({requirements:[...new Map([...graph.nodes.values(),...data.requirements].map(item=>[item.id,item])).values()],links:[...new Map([...graph.links,...data.links].map(item=>[item.id,item])).values()]});const added=model().seed(graph,positions,around);apply();return added;}
@@ -46,7 +48,7 @@ window.TraceabilityGraph = (() => {
         async function choose(id){++layoutGeneration;selected=id;const token=++detailGeneration;hover=null;details.hidden=false;details.replaceChildren();schedule();save();resize();
             const known=graph.nodes.get(id);node('h2',known?`#${id} · ${known.title}`:`#${id}`,details);node('p','Загрузка описания…',details);
             if(fullLink)fullLink.href=`/project/${window.CURRENT_PROJECT_ID}/graph?requirement=${id}`;
-            try{const req=await request(`/graph/requirements/${id}`);if(token!==detailGeneration)return;details.replaceChildren();const entry=typeEntries.find(item=>item.id===req.requirement_type_id),badge=node('span',entry?.short_label||req.requirement_type,details,'trq-type-badge');if(/^#[0-9a-f]{6}$/i.test(entry?.color||''))badge.style.setProperty('--type-color',entry.color);node('h2',`#${id} · ${req.title}`,details);node('p',`Статус: ${req.status}`,details,'trq-card-meta');node('p',req.description||'Описание не заполнено.',details,'trq-requirement-description');const link=node('a','Открыть полную карточку (новая вкладка)',details,'btn btn-primary');link.href=`/project/${window.CURRENT_PROJECT_ID}/requirements/${id}`;link.target='_blank';link.rel='noopener';if(!full){const expand=button('Раскрыть непосредственные связи',details,()=>localData(id));expand.disabled=expanded.has(id);}button('Закрыть описание',details,()=>{details.hidden=true;selected=null;++detailGeneration;save();resize();schedule();});}catch(failure){if(token===detailGeneration)details.textContent=failure.message;}}
+            try{const req=await request(`/graph/requirements/${id}`);if(token!==detailGeneration)return;details.replaceChildren();const entry=typeEntries.find(item=>item.id===req.requirement_type_id),badge=node('span',entry?.short_label||req.requirement_type,details,'trq-type-badge');if(/^#[0-9a-f]{6}$/i.test(entry?.color||''))badge.style.setProperty('--type-color',entry.color);node('h2',`#${id} · ${req.title}`,details);node('p',`Статус: ${req.status}`,details,'trq-card-meta');node('p',req.description||'Описание не заполнено.',details,'trq-requirement-description');const link=node('a','Открыть карточку в новой вкладке',details,'btn btn-primary');link.href=`/project/${window.CURRENT_PROJECT_ID}/requirements/${id}`;link.target='_blank';link.rel='noopener';if(!full){const expand=button('Раскрыть связи',details,()=>localData(id));expand.disabled=expanded.has(id);}button('Закрыть описание',details,()=>{details.hidden=true;selected=null;++detailGeneration;save();resize();schedule();});}catch(failure){if(token===detailGeneration)details.textContent=failure.message;}}
         let searchGeneration=0,searchTimer;
         search.oninput=()=>{clearTimeout(searchTimer);const token=++searchGeneration;searchTimer=setTimeout(async()=>{try{const value=search.value.trim();if(!value){results.hidden=true;return;}const items=full?[...graph.nodes.values()].filter(item=>String(item.id)===value.replace(/^#/,'')||item.title.toLocaleLowerCase().includes(value.toLocaleLowerCase())).slice(0,25):await request('/graph/search?search='+encodeURIComponent(value));if(token!==searchGeneration)return;results.replaceChildren(new Option(items.length?'Выберите требование':'Ничего не найдено',''));items.forEach(item=>results.add(new Option(`#${item.id} · ${item.title}`,item.id)));results.hidden=false;}catch(failure){if(token===searchGeneration)error.textContent=failure.message;}},250);};
         results.onchange=async()=>{const id=Number(results.value);if(!id)return;results.hidden=true;type.value='';if(full){apply();await choose(id);const p=positions.get(id);if(p){view.x=p.x;view.y=p.y;view.scale=Math.max(1,view.scale);save();schedule();}}else{restored=false;await localData(id,true);}};
@@ -59,9 +61,47 @@ window.TraceabilityGraph = (() => {
         function arrow(x,y,dx,dy){const angle=Math.atan2(dy,dx),length=Math.max(8,3/view.scale);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-length*Math.cos(angle-.4),y-length*Math.sin(angle-.4));ctx.lineTo(x-length*Math.cos(angle+.4),y-length*Math.sin(angle+.4));ctx.closePath();ctx.fill();}
         function draw(){if(!ctx)return;const dpr=window.devicePixelRatio||1;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,width,height);scaleLabel.textContent=`${Math.round(view.scale*100)}%`;ctx.translate(width/2,height/2);ctx.scale(view.scale,view.scale);ctx.translate(-view.x,-view.y);
             const neighbors=hover?visibleAdjacent.get(hover)||new Set():null,pairs=new Set(shown.links.map(link=>`${link.source_requirement_id}:${link.target_requirement_id}`));
-            paths=[];for(const link of shown.links){const a=positions.get(link.source_requirement_id),b=positions.get(link.target_requirement_id),sa=screen(a),sb=screen(b);if(Math.max(sa.x,sb.x)<-150||Math.min(sa.x,sb.x)>width+150||Math.max(sa.y,sb.y)<-150||Math.min(sa.y,sb.y)>height+150)continue;let dx=b.x-a.x,dy=b.y-a.y;if(!dx&&!dy)continue;const length=Math.hypot(dx,dy),trimA=Math.min(82/Math.max(.001,Math.abs(dx)),29/Math.max(.001,Math.abs(dy))),start={x:a.x+dx*trimA,y:a.y+dy*trimA},end={x:b.x-dx*trimA,y:b.y-dy*trimA};const bend=!link.is_symmetric&&pairs.has(`${link.target_requirement_id}:${link.source_requirement_id}`)?35:0,middle={x:(start.x+end.x)/2-dy/length*bend,y:(start.y+end.y)/2+dx/length*bend};paths.push({link,start,end,middle});const incident=selected===link.source_requirement_id||selected===link.target_requirement_id,highlight=incident||hover===link.source_requirement_id||hover===link.target_requirement_id||hoverEdge?.id===link.id;ctx.globalAlpha=highlight?1:neighbors?.size ? .25 : .4;ctx.strokeStyle=ctx.fillStyle=highlight?'#266f9f':'#8299a9';ctx.lineWidth=(highlight?1.8:.7)/view.scale;ctx.beginPath();ctx.moveTo(start.x,start.y);ctx.quadraticCurveTo(middle.x,middle.y,end.x,end.y);ctx.stroke();arrow(end.x,end.y,end.x-middle.x,end.y-middle.y);if(link.is_symmetric)arrow(start.x,start.y,start.x-middle.x,start.y-middle.y);if(incident||hoverEdge?.id===link.id){ctx.globalAlpha=1;ctx.font=`${11/view.scale}px Segoe UI`;ctx.textAlign='center';ctx.fillStyle='#36566d';ctx.fillText(crop(link.link_type,26),middle.x,middle.y-5/view.scale);}}
+            paths=[];for(const link of shown.links){const a=positions.get(link.source_requirement_id),b=positions.get(link.target_requirement_id),sa=screen(a),sb=screen(b);if(Math.max(sa.x,sb.x)<-150||Math.min(sa.x,sb.x)>width+150||Math.max(sa.y,sb.y)<-150||Math.min(sa.y,sb.y)>height+150)continue;let dx=b.x-a.x,dy=b.y-a.y;if(!dx&&!dy)continue;const length=Math.hypot(dx,dy),trimA=Math.min(82/Math.max(.001,Math.abs(dx)),29/Math.max(.001,Math.abs(dy))),start={x:a.x+dx*trimA,y:a.y+dy*trimA},end={x:b.x-dx*trimA,y:b.y-dy*trimA};const bend=!link.is_symmetric&&pairs.has(`${link.target_requirement_id}:${link.source_requirement_id}`)?35:0,middle={x:(start.x+end.x)/2-dy/length*bend,y:(start.y+end.y)/2+dx/length*bend};paths.push({link,start,end,middle});const incident=selected===link.source_requirement_id||selected===link.target_requirement_id,highlight=incident||hover===link.source_requirement_id||hover===link.target_requirement_id||hoverEdge?.id===link.id;ctx.globalAlpha=highlight?1:neighbors?.size ? .25 : .4;ctx.strokeStyle=ctx.fillStyle=highlight?'#145fb2':'#606d7e';ctx.lineWidth=(highlight?1.8:.7)/view.scale;ctx.beginPath();ctx.moveTo(start.x,start.y);ctx.quadraticCurveTo(middle.x,middle.y,end.x,end.y);ctx.stroke();arrow(end.x,end.y,end.x-middle.x,end.y-middle.y);if(link.is_symmetric)arrow(start.x,start.y,start.x-middle.x,start.y-middle.y);if(incident||hoverEdge?.id===link.id){ctx.globalAlpha=1;ctx.font=`${12/view.scale}px "Segoe UI", sans-serif`;
+                    ctx.textAlign = 'center';
+                    const label = crop(link.link_type, 26);
+                    const y = middle.y - 4 / view.scale;
+                    ctx.strokeStyle = '#f6f8fa';
+                    ctx.lineWidth = 4 / view.scale;
+                    ctx.strokeText(label, middle.x, y);
+                    ctx.fillStyle = '#445164';
+                    ctx.fillText(label, middle.x, y);
+                }}
             ctx.globalAlpha=1;
-            for(const item of shown.nodes){const p=positions.get(item.id),s=screen(p);if(s.x<-180||s.x>width+180||s.y<-80||s.y>height+80)continue;const entry=typeEntries.find(type=>type.id===item.requirement_type_id),color=entry?.color||'#526f8a',dim=neighbors&&item.id!==hover&&!neighbors.has(item.id);ctx.globalAlpha=dim ? .48 : 1;ctx.fillStyle=blend(color,item.faded ? .045 : .18);ctx.strokeStyle=selected===item.id?'#145e9a':blend(color,item.faded ? .25 : .9);ctx.lineWidth=(selected===item.id?2.8:1.2)/view.scale;ctx.setLineDash(item.dashed?[6/view.scale,4/view.scale]:[]);ctx.beginPath();ctx.roundRect(p.x-82,p.y-29,164,58,5);ctx.fill();ctx.stroke();ctx.setLineDash([]);if(view.scale>.09){ctx.textAlign='center';ctx.fillStyle='#304d64';ctx.font='11px Segoe UI';ctx.fillText(`${entry?.short_label||item.requirement_type} · #${item.id}`,p.x,p.y-6);if(view.scale>.3){ctx.font='12px Segoe UI';ctx.fillText(crop(item.title,22),p.x,p.y+13);}}}
+            for (const item of shown.nodes) {
+                const p = positions.get(item.id), s = screen(p);
+                if (s.x < -180 || s.x > width + 180 || s.y < -80 || s.y > height + 80) continue;
+                const entry = typeEntries.find(type => type.id === item.requirement_type_id);
+                const color = entry?.color || '#606d7e';
+                const active = selected === item.id;
+                const dim = neighbors && item.id !== hover && !neighbors.has(item.id);
+                ctx.globalAlpha = dim ? .48 : 1;
+                ctx.fillStyle = blend(color, item.faded ? .018 : .065);
+                ctx.strokeStyle = active ? '#145fb2' : blend(color, item.faded ? .24 : .5);
+                ctx.lineWidth = (active ? 2 : 1) / view.scale;
+                ctx.setLineDash(item.dashed ? [6 / view.scale, 4 / view.scale] : []);
+                ctx.beginPath();
+                ctx.roundRect(p.x - 82, p.y - 29, 164, 58, 8);
+                ctx.fill();
+                ctx.stroke();
+                ctx.setLineDash([]);
+                if (view.scale <= .09) continue;
+                ctx.textAlign = 'left';
+                ctx.fillStyle = blend(color, item.faded ? .32 : 1);
+                ctx.fillRect(p.x - 70, p.y - 12, 8, 8);
+                ctx.fillStyle = '#445164';
+                ctx.font = '600 12px "Segoe UI", sans-serif';
+                ctx.fillText(`${entry?.short_label || item.requirement_type} · #${item.id}`, p.x - 56, p.y - 4, 128);
+                if (view.scale > .3) {
+                    ctx.fillStyle = '#1b2535';
+                    ctx.font = '13px "Segoe UI", sans-serif';
+                    ctx.fillText(crop(item.title, 22), p.x - 70, p.y + 16, 140);
+                }
+            }
             ctx.globalAlpha=1;
         }
         try{[typeEntries,linkEntries]=await Promise.all([request('/catalogs/requirement_type'),request('/catalogs/link_type')]);type.add(new Option('Все типы',''));typeEntries.forEach(entry=>type.add(new Option(entry.name,entry.id)));linkType.add(new Option('Все связи',''));linkEntries.forEach(entry=>linkType.add(new Option(entry.name+(entry.is_active?'':' (отключён)'),entry.id)));type.value=String(stored.type||'');linkType.value=String(stored.link||'');resize();if(full){const data=await request('/graph?full=true'),added=merge(data,true);const id=requirementId||stored.selected;if(id&&graph.nodes.has(Number(id)))await choose(Number(id));await settle(added,!restored);}else await localData(requirementId||stored.selected||null,true);if(!graph.nodes.size)status.textContent='В проекте пока нет требований.';}catch(failure){error.textContent=failure.message;button('Повторить',root,()=>mount(root,{full,requirementId}));}

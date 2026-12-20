@@ -24,9 +24,13 @@ window.TraceabilityMatrix = (() => {
         function filter(label,axis) {const owner=node('label',label,filters,'field'),select=node('select',undefined,owner);select.add(new Option('Все типы',''));types.forEach(type=>select.add(new Option(type.name,type.id)));select.onchange=()=>{if(axis==='row')rowOffset=0;else columnOffset=0;show();};return select;}
         rowType=filter('Тип требований в строках','row');columnType=filter('Тип требований в столбцах','column');
         button('Обновить',filters,show);
-        node('p','Требование в строке → требование в столбце',root,'trq-matrix-direction');
-        message=node('p','',root,'trq-trace-status');message.setAttribute('role','status');
-        legend=node('div',undefined,root,'trq-matrix-legend');area=node('div',undefined,root);initialized=true;
+        const meta = node('div', undefined, root, 'trq-matrix-meta');
+        node('p', 'Требование в строке → требование в столбце', meta);
+        legend = node('div', undefined, meta, 'trq-matrix-legend');
+        message = node('p', '', meta, 'trq-trace-status');
+        message.setAttribute('role', 'status');
+        area = node('div', undefined, root);
+        initialized = true;
     }
     async function show() {
         const version=++generation;
@@ -41,12 +45,19 @@ window.TraceabilityMatrix = (() => {
             if((rowOffset>=data.row_total&&rowOffset>0)||(columnOffset>=data.column_total&&columnOffset>0)) {if(rowOffset>=data.row_total)rowOffset=Math.max(0,Math.ceil(data.row_total/50)-1)*50;if(columnOffset>=data.column_total)columnOffset=Math.max(0,Math.ceil(data.column_total/50)-1)*50;return show();}
             message.textContent=`Строки ${data.rows.length?rowOffset+1:0}–${rowOffset+data.rows.length} из ${data.row_total} · Столбцы ${data.columns.length?columnOffset+1:0}–${columnOffset+data.columns.length} из ${data.column_total}`;
             legend.replaceChildren();const used=new Set(data.links.map(link=>link.link_type_id));
-            for(const type of linkTypes.filter(type=>type.is_active||used.has(type.id)))node('span',`${type.short_label} — ${type.name}${type.is_active?'':' (отключён)'}`,legend);
+            for (const type of linkTypes.filter(type => type.is_active || used.has(type.id))) {
+                const item = node('span', undefined, legend);
+                node('strong', type.short_label, item);
+                item.append(type.name + (type.is_active ? '' : ' (отключён)'));
+            }
             const controls=node('div',undefined,area,'trq-trace-controls');
             const prevRow=button('Строки назад',controls,()=>{rowOffset=Math.max(0,rowOffset-50);show();});prevRow.disabled=!rowOffset;
             const nextRow=button('Строки далее',controls,()=>{rowOffset+=50;show();});nextRow.disabled=rowOffset+data.rows.length>=data.row_total;
             const prevCol=button('Столбцы назад',controls,()=>{columnOffset=Math.max(0,columnOffset-50);show();});prevCol.disabled=!columnOffset;
             const nextCol=button('Столбцы далее',controls,()=>{columnOffset+=50;show();});nextCol.disabled=columnOffset+data.columns.length>=data.column_total;
+            prevRow.hidden = nextRow.hidden = data.row_total <= 50;
+            prevCol.hidden = nextCol.hidden = data.column_total <= 50;
+            controls.hidden = prevRow.hidden && prevCol.hidden;
             if(!data.rows.length||!data.columns.length){node('p','По выбранным осям требований нет.',area);return;}
             const scroll=node('div',undefined,area,'trq-matrix-scroll'),table=node('table',undefined,scroll,'trq-matrix');table.setAttribute('aria-label','Матрица трассировки');
             const head=node('tr',undefined,node('thead',undefined,table)),corner=node('th','Строка → столбец',head);corner.className='trq-matrix-corner';
@@ -79,7 +90,12 @@ window.TraceabilityMatrix = (() => {
                     cell.onmouseenter=()=>highlight(r,c);cell.onfocusin=()=>highlight(r,c);
                 }
             }
-            table.onmouseleave=()=>{highlighted.forEach(cell=>cell.classList.remove('trq-matrix-highlight'));highlighted=[];};
+            function clearHighlight() {
+                highlighted.forEach(cell => cell.classList.remove('trq-matrix-highlight'));
+                highlighted = [];
+            }
+            table.onmouseleave = clearHighlight;
+            table.onfocusout = clearHighlight;
         } catch(error) {if(version===generation){if(message)message.textContent=error.message;else document.getElementById('matrixTable').textContent=error.message;}}
     }
     function openCell(source,target,link) {

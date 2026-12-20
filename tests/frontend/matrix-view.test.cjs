@@ -14,3 +14,33 @@ test('export ignores view filters, blocks duplicate preparation and restores the
     const api=exportContext.window.TraceabilityMatrix,first=api.exportXlsx();await api.exportXlsx();assert.equal(fetches,1);assert.equal(button.disabled,true);assert.equal(button.textContent,'Подготовка…');
     release({ok:true,blob:async()=>({})});await first;assert.equal(downloads,1);assert.equal(button.disabled,false);assert.equal(button.textContent,'Экспорт XLSX');
 });
+
+test('matrix only shows paging for axes spanning multiple pages', async () => {
+    const root = new Element('div');
+    const axis = {id: 1, title: 'Поставка', short_label: 'БТ', requirement_type_id: 1};
+    const data = {rows: [axis], columns: [axis], links: [], row_total: 50, column_total: 51};
+    const view = vm.createContext({
+        window: {CURRENT_PROJECT_ID: 9},
+        document: {
+            getElementById: () => root,
+            createElement: tag => Object.assign(new Element(tag), {classList: {add() {}}}),
+        },
+        Option: require('./dom.cjs').Option,
+        URLSearchParams,
+        TraceReqAuth: {
+            fetch: async url => ({ok: true, json: async () => url.includes('/matrix/area') ? data : []}),
+        },
+    });
+    vm.runInContext(fs.readFileSync(path.join(__dirname,
+        '../../src/tracereq/web/static/js/traceability-matrix.js'), 'utf8'), view);
+    const controls = () => root.querySelectorAll('.trq-trace-controls')[1];
+    await view.window.TraceabilityMatrix.show();
+    assert.ok(root.querySelector('.trq-matrix'));
+    assert.deepEqual(controls().children.map(button => button.hidden), [true, true, false, false]);
+    data.column_total = 50;
+    await view.window.TraceabilityMatrix.show();
+    assert.equal(controls().hidden, true);
+    data.row_total = 51;
+    await view.window.TraceabilityMatrix.show();
+    assert.deepEqual(controls().children.map(button => button.hidden), [false, false, true, true]);
+});

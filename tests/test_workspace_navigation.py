@@ -2,6 +2,8 @@
 
 from html.parser import HTMLParser
 
+import pytest
+
 
 class Navigation(HTMLParser):
     def __init__(self, html):
@@ -99,6 +101,32 @@ def test_admin_without_membership_keeps_system_access(client, login_as, project)
     assert client.get(prefix + '/members').status_code == 200
     assert client.get(prefix + '/settings').status_code == 200
     assert client.get('/api/projects').json()[0]['roles'] == []
+
+
+@pytest.mark.parametrize(
+    ('query', 'view', 'container', 'title'),
+    [
+        ('', 'grid', 'gridView', 'Требования'),
+        ('?view=unknown', 'grid', 'gridView', 'Требования'),
+        ('?view=matrix', 'matrix', 'matrixView', 'Матрица трассировки'),
+        ('?view=mindmap', 'mindmap', 'mindMapView', 'Граф связей'),
+    ],
+)
+def test_project_view_is_consistent_before_scripts_load(
+    client, project, query, view, container, title
+):
+    path = f'/project/{project["id"]}'
+    html = client.get(path + query).text
+    assert f'<title>{title} — TraceReq</title>' in html
+    assert f'<h1 id="workspaceViewTitle">{title}</h1>' in html
+    assert f'data-view="{view}"' in html
+    assert f'id="{container}" class="view-container active"' in html
+    assert html.count('class="view-container active"') == 1
+    target = path if view == 'grid' else f'{path}?view={view}'
+    assert f'href="{target}" aria-current="page"' in html
+    assert html.count('data-project-name') == 1
+    assert ('class="trq-list-filters" hidden' in html) == (view != 'grid')
+    assert ('class="export-actions" hidden' in html) == (view != 'matrix')
 
 
 def test_admin_adds_member_with_combined_roles_atomically(client, login_as, project):

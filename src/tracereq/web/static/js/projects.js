@@ -38,7 +38,6 @@ function openModalCreate() {
   originalProject = {name: inputName.value, description: inputDesc.value};
   showError('');
   modalBackdrop.setAttribute('aria-hidden', 'false');
-  modalBackdrop.style.display = 'flex';
   modalBackdrop.showModal();
   inputName.focus();
 }
@@ -52,7 +51,6 @@ function openModalEdit(project) {
   originalProject = {name: inputName.value, description: inputDesc.value};
   showError('');
   modalBackdrop.setAttribute('aria-hidden', 'false');
-  modalBackdrop.style.display = 'flex';
   modalBackdrop.showModal();
   inputName.focus();
 }
@@ -61,7 +59,6 @@ function closeModal(force = false) {
   if (!force && btnSave.disabled) return;
   const dirty = inputName.value !== originalProject.name || inputDesc.value !== originalProject.description;
   if (!force && dirty && !window.confirm('Отбросить несохранённые изменения?')) return;
-  modalBackdrop.style.display = 'none';
   modalBackdrop.setAttribute('aria-hidden', 'true');
   modalBackdrop.close();
 }
@@ -101,16 +98,22 @@ function renderProjects() {
   const search = document.getElementById('projectSearch').value.trim().toLocaleLowerCase('ru');
   const projects = projectItems.filter(project => `${project.name} ${project.description}`.toLocaleLowerCase('ru').includes(search));
   if (!projects.length) {
-    const message = search ? 'Проекты не найдены. Измените поиск.' : 'Нет доступных проектов. Создайте проект или обратитесь к администратору для получения доступа.';
+    const message = search ? 'По этому запросу проектов нет'
+      : btnCreate ? 'У вас пока нет проектов. Создайте первый проект.'
+      : 'Нет доступных проектов. Обратитесь к администратору за доступом.';
     elGrid.innerHTML = `<p class="trq-list-status">${message}</p>`;
     return;
   }
   const labels = window.PROJECT_ROLE_LABELS || {};
-  elGrid.innerHTML = `<table class="trq-table" aria-label="Доступные проекты"><thead><tr><th style="width:29%">Название</th><th>Описание</th><th style="width:185px">Мои роли</th><th style="width:95px">Действия</th></tr></thead><tbody>${projects.map(project => {
+  const canDelete = projects.some(project => project.permissions.includes('delete_project'));
+  elGrid.innerHTML = `<table class="trq-table trq-projects-table" aria-label="Доступные проекты"><thead><tr><th>Название</th><th>Описание</th><th>Мои роли</th>${canDelete ? '<th>Действия</th>' : ''}</tr></thead><tbody>${projects.map(project => {
     const roles = (project.roles || []).map(role => labels[role] || role);
     if (window.IS_SYSTEM_ADMIN) roles.unshift('Системный администратор');
-    return `<tr><td><a href="/project/${project.id}">${escapeHtml(project.name)}</a></td><td>${escapeHtml(project.description)}</td><td class="trq-role-cell">${roles.map(escapeHtml).join('<br>') || '—'}</td><td>${project.permissions.includes('delete_project') ? `<button type="button" class="btn btn-danger btn-small" data-action="delete" data-id="${project.id}">Удалить</button>` : '—'}</td></tr>`;
-  }).join('')}</tbody></table><p class="trq-list-status">Показано проектов: ${projects.length}</p>`;
+    const action = project.permissions.includes('delete_project')
+      ? `<button type="button" class="btn btn-danger btn-small" data-action="delete" data-id="${project.id}" aria-label="Удалить проект «${escapeHtml(project.name)}»">Удалить</button>`
+      : '—';
+    return `<tr><td><a href="/project/${project.id}">${escapeHtml(project.name)}</a></td><td>${escapeHtml(project.description)}</td><td class="trq-role-cell">${roles.map(escapeHtml).join('<br>') || '—'}</td>${canDelete ? `<td>${action}</td>` : ''}</tr>`;
+  }).join('')}</tbody></table><p class="trq-list-status">Всего проектов — ${projects.length}</p>`;
 }
 
 async function loadProjects() {
@@ -161,7 +164,8 @@ async function saveProject() {
 }
 
 async function deleteProject(id) {
-  if (!confirm('Удалить проект? Это действие необратимо.')) return;
+  const project = projectItems.find(item => item.id === id);
+  if (!project || !confirm(`Удалить проект «${project.name}»? Это действие необратимо.`)) return;
 
   try {
     await apiJson(`${API_BASE}/projects/${id}`, { method: 'DELETE' });
