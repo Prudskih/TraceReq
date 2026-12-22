@@ -1,4 +1,4 @@
-"""Контракты редакций, каталогов, источников и обсуждения на обеих СУБД."""
+"""Контракты редакций, каталогов, источников и обсуждения на PostgreSQL."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -302,14 +302,13 @@ def test_ten_thousand_requirements_page_stays_bounded(env):
         )
         # Before commit PostgreSQL cannot auto-analyze this batch. A join of all pairs
         # used to take minutes even when the links table was empty.
-        if session.get_bind().dialect.name == 'postgresql':
-            page = session.scalars(
-                select(RequirementRow.id).order_by(RequirementRow.id.desc()).limit(100)
-            ).all()
-            session.connection().exec_driver_sql("SET LOCAL statement_timeout = '5s'")
-            links = SqlAlchemyLinkRepository(session)
-            assert links.list_for_requirements(page[:1]) == []
-            assert links.list_for_requirements(page) == []
+        page = session.scalars(
+            select(RequirementRow.id).order_by(RequirementRow.id.desc()).limit(100)
+        ).all()
+        session.connection().exec_driver_sql("SET LOCAL statement_timeout = '5s'")
+        links = SqlAlchemyLinkRepository(session)
+        assert links.list_for_requirements(page[:1]) == []
+        assert links.list_for_requirements(page) == []
         session.commit()
     response = client.get(base + '/requirements?offset=9900')
     assert response.status_code == 200

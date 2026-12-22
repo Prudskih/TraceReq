@@ -108,8 +108,7 @@ class JiraService:
             if grant.expires_at > now() + margin:
                 return self._cipher.decrypt(grant.access)
 
-            # End the read before taking the SQLite write lock. Another caller
-            # may have rotated this shared grant while we waited for the lock.
+            # Recheck under the row lock in case another caller rotated this grant.
             self._uow.rollback()
             grant = self._uow.jira.grant(connection.grant_id, lock=True)
             remaining_analysis_time()

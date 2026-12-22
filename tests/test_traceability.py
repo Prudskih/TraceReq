@@ -251,7 +251,6 @@ def test_traceability_views_work_with_one_connection_pool(trace):
         pool_size=1,
         max_overflow=0,
         pool_timeout=1,
-        connect_args={'check_same_thread': False} if original.dialect.name == 'sqlite' else {},
     )
     factory.configure(bind=engine)
     try:
@@ -278,12 +277,6 @@ def test_traceability_views_work_with_one_connection_pool(trace):
 )
 def test_graph_snapshot_during_concurrent_change(trace, monkeypatch, path, change):
     f = trace
-    engine = f.app.state.session_factory.kw['bind']
-    if engine.dialect.name == 'sqlite':
-        # Allow a writer to commit while the reader holds a snapshot in this test database.
-        with engine.connect() as connection:
-            assert connection.exec_driver_sql('PRAGMA journal_mode=WAL').scalar() == 'wal'
-
     root, neighbor = (req['id'] for req in f.reqs[:2])
     url = f.base + path.format(root=root)
     target = f'{f.base}/requirements/{neighbor}'
@@ -387,34 +380,18 @@ def test_concurrent_link_creation_preserves_uniqueness(trace, login_client):
 def test_export_snapshot_keeps_old_label_during_concurrent_rename(trace):
     f = trace
     link = f.link().json()
-    engine = f.app.state.session_factory.kw['bind']
-    reached = Event()
-
-    def before_execute(conn, cursor, statement, parameters, context, executemany):
-        if statement.lower().startswith('update link_type_entries'):
-            reached.set()
-
-    event.listen(engine, 'before_cursor_execute', before_execute)
-    try:
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            with SqlAlchemyUnitOfWork(f.app.state.session_factory) as uow:
-                with uow.matrix_snapshot(f.project['id']) as snapshot:
-                    future = pool.submit(
-                        f.client.put,
-                        f.base + f'/catalogs/link_type/{link["link_type_id"]}',
-                        json={'name': 'Changed concurrently'},
-                    )
-                    assert reached.wait(timeout=10)
-                    if engine.dialect.name == 'postgresql':
-                        assert future.result(timeout=10).status_code == 200
-                    rows = dict(snapshot.rows)
-                    assert rows[f.reqs[0]['id']][f.reqs[1]['id']] == 'Зависит от'
-            assert future.result(timeout=10).status_code == 200
-        assert (
-            f.client.get(f.base + '/matrix').json()['matrix'][str(f.reqs[0]['id'])][
-                str(f.reqs[1]['id'])
-            ]
-            == 'Changed concurrently'
-        )
-    finally:
-        event.remove(engine, 'before_cursor_execute', before_execute)
+    with SqlAlchemyUnitOfWork(f.app.state.session_factory) as uow:
+        with uow.matrix_snapshot(f.project['id']) as snapshot:
+            response = f.client.put(
+                f.base + f'/catalogs/link_type/{link["link_type_id"]}',
+                json={'name': 'Changed concurrently'},
+            )
+            assert response.status_code == 200
+            rows = dict(snapshot.rows)
+            assert rows[f.reqs[0]['id']][f.reqs[1]['id']] == 'Зависит от'
+    assert (
+        f.client.get(f.base + '/matrix').json()['matrix'][str(f.reqs[0]['id'])][
+            str(f.reqs[1]['id'])
+        ]
+        == 'Changed concurrently'
+    )

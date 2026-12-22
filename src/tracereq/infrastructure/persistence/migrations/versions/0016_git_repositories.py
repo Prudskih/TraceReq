@@ -23,7 +23,6 @@ def upgrade() -> None:
         sa.Column('url', sa.String(500), nullable=False),
         sa.Column('username', sa.String(200), nullable=False),
         sa.Column('encrypted_token', sa.Text()),
-        sqlite_autoincrement=True,
     )
     op.create_index('ix_git_repositories_project_id', 'git_repositories', ['project_id'])
 

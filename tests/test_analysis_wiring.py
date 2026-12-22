@@ -12,7 +12,6 @@ from tracereq.domain.change_analysis import ChangeAnalysisReport
 from tracereq.infrastructure.persistence.analysis import SqlAlchemyAnalysisContextReader
 from tracereq.infrastructure.persistence.models import RequirementRow
 from tracereq.infrastructure.persistence.uow import SqlAlchemyUnitOfWork
-from tracereq.settings import Settings
 from tracereq.web.app import create_app
 
 
@@ -28,7 +27,7 @@ def adapters():
 
 
 @pytest.fixture
-def app(adapters):
+def app(adapters, migrated_settings):
     @contextmanager
     def worker():
         assert remaining_analysis_time() is not None
@@ -46,7 +45,7 @@ def app(adapters):
         return SqlAlchemyAnalysisContextReader(application.state.session_factory, policy, fits)
 
     application = create_app(
-        Settings(_env_file=None, database_url='sqlite:///:memory:'),
+        migrated_settings,
         analysis_factory=adapters.analysis,
         change_analysis_factory=adapters.changes,
         analysis_uow_factory=worker,

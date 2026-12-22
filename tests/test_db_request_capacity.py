@@ -26,9 +26,6 @@ def test_more_requests_than_threads_and_connections(migrated_settings, login_cli
                 pool_size=1,
                 max_overflow=0,
                 pool_timeout=1,
-                connect_args={'check_same_thread': False}
-                if original.dialect.name == 'sqlite'
-                else {},
             )
             factory.configure(bind=small)
             app.state.db_request_slots = Semaphore(1)

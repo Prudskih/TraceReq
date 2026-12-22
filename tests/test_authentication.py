@@ -11,7 +11,6 @@ from tracereq.application.authentication import AuthenticationService, token_dig
 from tracereq.domain.identity import ExternalIdentity
 from tracereq.infrastructure.persistence.models import Base, LoginSessionRow, UserRow
 from tracereq.infrastructure.persistence.uow import SqlAlchemyUnitOfWork
-from tracereq.settings import Settings
 from tracereq.web.app import create_app
 from tracereq.web.identity_provider import LoginRejected, LoginUnavailable
 
@@ -186,13 +185,13 @@ def test_callback_without_login_flow_cannot_create_session(app):
 
 
 @pytest.mark.parametrize('error', [LoginRejected, LoginUnavailable])
-def test_provider_errors_do_not_create_user_or_expose_details(error):
+def test_provider_errors_do_not_create_user_or_expose_details(error, migrated_settings):
     class FailingProvider:
         async def complete_login(self, request):
             raise error('sensitive provider response')
 
     app = create_app(
-        Settings(_env_file=None, database_url='sqlite:///:memory:'),
+        migrated_settings,
         identity_provider=FailingProvider(),
     )
     with TestClient(app) as anonymous:

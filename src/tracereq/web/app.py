@@ -97,7 +97,7 @@ def create_app(
         app.state.db_request_slots = Semaphore(POOL_SIZE + MAX_OVERFLOW)
         try:
             async with create_task_group() as tasks:
-                tasks.start_soon(clean_expired_archives, session_factory, engine.url)
+                tasks.start_soon(clean_expired_archives, session_factory)
                 try:
                     yield
                 finally:

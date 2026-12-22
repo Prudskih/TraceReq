@@ -1,4 +1,4 @@
-"""Полные сценарии этапа 5 через HTTP на обеих СУБД."""
+"""Полные сценарии этапа 5 через HTTP на PostgreSQL."""
 
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier

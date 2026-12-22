@@ -10,19 +10,17 @@ import httpx
 
 from tracereq.infrastructure.persistence.database import create_database_engine
 from tracereq.infrastructure.persistence.models import Base
-from tracereq.settings import Settings
 
 
-def test_cli_server_serves_http(tmp_path):
-    database_url = f'sqlite:///{(tmp_path / "server.sqlite").as_posix()}'
-    engine = create_database_engine(Settings(_env_file=None, database_url=database_url))
+def test_cli_server_serves_http(tmp_path, migrated_settings):
+    engine = create_database_engine(migrated_settings)
     Base.metadata.create_all(engine)
     engine.dispose()
     with socket.socket() as port_socket:
         port_socket.bind(('127.0.0.1', 0))
         port = port_socket.getsockname()[1]
     environment = os.environ | {
-        'DATABASE_URL': database_url,
+        'DATABASE_URL': migrated_settings.database_url,
         'HOST': '127.0.0.1',
         'PORT': str(port),
         'PYTHONIOENCODING': 'utf-8',

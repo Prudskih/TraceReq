@@ -18,10 +18,10 @@ from tracereq.web.app import create_app
 
 
 @pytest.fixture
-def oidc_flow():
+def oidc_flow(migrated_settings):
     settings = Settings(
         _env_file=None,
-        database_url='sqlite:///:memory:',
+        database_url=migrated_settings.database_url,
         keycloak_issuer='https://public.identity.test/realms/tracereq',
         keycloak_internal_issuer='http://private.identity.test/realms/tracereq',
     )

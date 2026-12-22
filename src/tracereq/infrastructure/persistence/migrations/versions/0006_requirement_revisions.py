@@ -11,7 +11,6 @@ depends_on = None
 
 def upgrade() -> None:
     bind = op.get_bind()
-    sqlite = bind.dialect.name == 'sqlite'
     op.add_column(
         'requirements',
         sa.Column('source_participants', sa.JSON(), nullable=False, server_default='[]'),
@@ -29,36 +28,8 @@ def upgrade() -> None:
             sa.ForeignKey('requirements.id', ondelete='CASCADE'),
             nullable=False,
         ),
-        sa.Column(
-            'base_revision_id',
-            sa.Integer(),
-            *(
-                [
-                    sa.ForeignKey(
-                        'requirement_revisions.id',
-                        name='fk_proposal_base_revision',
-                        ondelete='SET NULL',
-                    )
-                ]
-                if sqlite
-                else []
-            ),
-        ),
-        sa.Column(
-            'head_revision_id',
-            sa.Integer(),
-            *(
-                [
-                    sa.ForeignKey(
-                        'requirement_revisions.id',
-                        name='fk_proposal_head_revision',
-                        ondelete='SET NULL',
-                    )
-                ]
-                if sqlite
-                else []
-            ),
-        ),
+        sa.Column('base_revision_id', sa.Integer()),
+        sa.Column('head_revision_id', sa.Integer()),
         sa.Column('created_by_user_id', sa.Integer(), sa.ForeignKey('users.id')),
         sa.Column('creator_name', sa.String(200), nullable=False),
         sa.Column('creator_role', sa.String(32), nullable=False),
@@ -93,38 +64,32 @@ def upgrade() -> None:
     op.create_index(
         'ix_requirement_revisions_requirement_id', 'requirement_revisions', ['requirement_id']
     )
-    if not sqlite:
-        for name in ('base', 'head'):
-            op.create_foreign_key(
-                f'fk_proposal_{name}_revision',
-                'requirement_proposals',
-                'requirement_revisions',
-                [f'{name}_revision_id'],
-                ['id'],
-                ondelete='SET NULL',
-            )
+    for name in ('base', 'head'):
+        op.create_foreign_key(
+            f'fk_proposal_{name}_revision',
+            'requirement_proposals',
+            'requirement_revisions',
+            [f'{name}_revision_id'],
+            ['id'],
+            ondelete='SET NULL',
+        )
     for field, table in (
         ('primary_proposal_id', 'requirement_proposals'),
         ('active_revision_id', 'requirement_revisions'),
     ):
-        if sqlite:
-            op.execute(
-                f'ALTER TABLE requirements ADD COLUMN {field} INTEGER REFERENCES {table}(id)'
-            )
-        else:
-            name = (
-                'fk_requirement_primary_proposal'
-                if field == 'primary_proposal_id'
-                else 'fk_requirement_active_revision'
-            )
-            op.add_column(
-                'requirements',
-                sa.Column(
-                    field,
-                    sa.Integer(),
-                    sa.ForeignKey(f'{table}.id', name=name),
-                ),
-            )
+        name = (
+            'fk_requirement_primary_proposal'
+            if field == 'primary_proposal_id'
+            else 'fk_requirement_active_revision'
+        )
+        op.add_column(
+            'requirements',
+            sa.Column(
+                field,
+                sa.Integer(),
+                sa.ForeignKey(f'{table}.id', name=name),
+            ),
+        )
     metadata = sa.MetaData()
     requirements = sa.Table('requirements', metadata, autoload_with=bind)
     proposals = sa.Table('requirement_proposals', metadata, autoload_with=bind)

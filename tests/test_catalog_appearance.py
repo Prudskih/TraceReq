@@ -73,8 +73,6 @@ def test_link_labels_unique_even_when_disabled_and_symmetry_stable(client, proje
 
 def test_upgrade_backfills_existing_catalogs_without_changing_ids(migrated_settings):
     engine = create_database_engine(migrated_settings)
-    if engine.dialect.name == 'sqlite':
-        Path(engine.url.database).parent.mkdir(parents=True, exist_ok=True)
     config = Config()
     config.set_main_option('script_location', str(Path(migration.__file__).with_name('migrations')))
     try:

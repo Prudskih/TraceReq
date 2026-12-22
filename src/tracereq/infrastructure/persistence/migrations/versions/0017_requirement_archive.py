@@ -1,5 +1,6 @@
 """Автор архивации и индекс для поиска требований с истёкшим сроком хранения."""
 
+import sqlalchemy as sa
 from alembic import op
 
 revision = '0017'
@@ -9,9 +10,9 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # An inline reference works on SQLite without rebuilding the requirements table.
-    op.execute(
-        'ALTER TABLE requirements ADD COLUMN archived_by_user_id INTEGER REFERENCES users(id)'
+    op.add_column(
+        'requirements',
+        sa.Column('archived_by_user_id', sa.Integer(), sa.ForeignKey('users.id')),
     )
     op.create_index('ix_requirements_archived_at_id', 'requirements', ['archived_at', 'id'])
 

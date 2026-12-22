@@ -1,4 +1,4 @@
-"""Реальное чтение редакций и фактов из изолированной SQLite без внешнего ИИ."""
+"""Реальное чтение редакций и фактов из изолированной схемы PostgreSQL без внешнего ИИ."""
 
 from contextlib import contextmanager
 from datetime import datetime
@@ -21,14 +21,11 @@ from tracereq.infrastructure.persistence.models import (
     RequirementRevisionRow,
     RequirementRow,
 )
-from tracereq.settings import Settings
 
 
 @pytest.fixture
-def database(tmp_path):
-    engine = create_database_engine(
-        Settings(_env_file=None, database_url=f'sqlite:///{tmp_path.as_posix()}/analysis.db')
-    )
+def database(migrated_settings):
+    engine = create_database_engine(migrated_settings)
     Base.metadata.create_all(engine)
     factory = sessionmaker(engine)
     with factory.begin() as session:
@@ -181,9 +178,6 @@ def test_archive_between_ranking_and_reload_keeps_original_snapshot(migrated_set
     engine = create_database_engine(migrated_settings)
     factory = sessionmaker(engine)
     try:
-        if engine.dialect.name == 'sqlite':
-            with engine.connect() as connection:
-                assert connection.exec_driver_sql('PRAGMA journal_mode=WAL').scalar() == 'wal'
         with factory.begin() as session:
             session.add(ProjectRow(id=1, name='Snapshot'))
         with revision(factory) as target, revision(factory, active=True) as related:

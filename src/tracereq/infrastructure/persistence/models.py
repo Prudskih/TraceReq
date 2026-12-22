@@ -273,7 +273,6 @@ class EscalationRow(Base):
             'uq_open_escalation_requirement',
             'requirement_id',
             unique=True,
-            sqlite_where=text("state = 'open'"),
             postgresql_where=text("state = 'open'"),
         ),
     )
@@ -412,7 +411,6 @@ class ApprovalRoundRow(Base):
             'uq_open_round_requirement',
             'requirement_id',
             unique=True,
-            sqlite_where=text("state = 'open'"),
             postgresql_where=text("state = 'open'"),
         ),
     )
@@ -525,7 +523,6 @@ class JiraOAuthStateRow(Base):
 
 class GitRepositoryRow(Base):
     __tablename__ = 'git_repositories'
-    __table_args__ = {'sqlite_autoincrement': True}
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     project_id: Mapped[int] = mapped_column(
         ForeignKey('projects.id', ondelete='CASCADE'), index=True

@@ -82,17 +82,10 @@ def upgrade() -> None:
             ],
         )
     for field in ('requirement_type', 'priority', 'status'):
-        if bind.dialect.name == 'sqlite':
-            op.execute(
-                f'ALTER TABLE requirements ADD COLUMN {field}_id INTEGER REFERENCES requirement_catalog_entries(id)'
-            )
-        else:
-            op.add_column(
-                'requirements',
-                sa.Column(
-                    field + '_id', sa.Integer(), sa.ForeignKey('requirement_catalog_entries.id')
-                ),
-            )
+        op.add_column(
+            'requirements',
+            sa.Column(field + '_id', sa.Integer(), sa.ForeignKey('requirement_catalog_entries.id')),
+        )
         default = {'priority': 'MEDIUM', 'status': 'DRAFT', 'requirement_type': 'FUNCTIONAL'}[field]
         bind.execute(
             sa.text(

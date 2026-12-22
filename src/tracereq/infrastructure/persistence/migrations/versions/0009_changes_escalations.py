@@ -14,19 +14,14 @@ def upgrade() -> None:
         'requirement_revisions',
         sa.Column('editor_role', sa.String(32), nullable=False, server_default='legacy'),
     )
-    if op.get_bind().dialect.name == 'sqlite':
-        op.execute(
-            'ALTER TABLE requirement_revisions ADD COLUMN base_active_revision_id INTEGER REFERENCES requirement_revisions(id)'
-        )
-    else:
-        op.add_column(
-            'requirement_revisions',
-            sa.Column(
-                'base_active_revision_id',
-                sa.Integer(),
-                sa.ForeignKey('requirement_revisions.id', name='fk_revision_base_active'),
-            ),
-        )
+    op.add_column(
+        'requirement_revisions',
+        sa.Column(
+            'base_active_revision_id',
+            sa.Integer(),
+            sa.ForeignKey('requirement_revisions.id', name='fk_revision_base_active'),
+        ),
+    )
     op.create_table(
         'requirement_escalations',
         sa.Column('id', sa.Integer(), primary_key=True),
@@ -70,7 +65,6 @@ def upgrade() -> None:
         'requirement_escalations',
         ['requirement_id'],
         unique=True,
-        sqlite_where=sa.text("state = 'open'"),
         postgresql_where=sa.text("state = 'open'"),
     )
 

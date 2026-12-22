@@ -1,4 +1,4 @@
-"""HTTP-сценарии Jira с управляемым внешним адаптером на обеих СУБД."""
+"""HTTP-сценарии Jira с управляемым внешним адаптером на PostgreSQL."""
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta

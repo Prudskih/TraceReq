@@ -294,7 +294,7 @@ def test_admin_can_check_open_code_connection(app, client, project, login_as, mo
     assert client.get(endpoint).status_code == 403
 
 
-def test_migrated_settings_and_active_context_on_both_databases(migrated_settings, login_client):
+def test_migrated_settings_and_active_context_on_postgresql(migrated_settings, login_client):
     upgrade_database(migrated_settings)
     calls = []
 

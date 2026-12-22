@@ -17,13 +17,9 @@ from tracereq.settings import Settings
 from tracereq.web.app import create_app
 
 
-@pytest.fixture(params=['sqlite', 'postgresql'])
-def migrated_settings(request, tmp_path):
-    if request.param == 'sqlite':
-        yield Settings(
-            _env_file=None, database_url=f'sqlite:///{tmp_path.as_posix()}/new/db.sqlite'
-        )
-        return
+@pytest.fixture
+def migrated_settings():
+    """Provide an empty, isolated schema for each test, including migration tests."""
     database_url = os.environ.get('TRACEREQ_TEST_POSTGRES_URL')
     if not database_url:
         pytest.skip('Set TRACEREQ_TEST_POSTGRES_URL for PostgreSQL integration checks')
@@ -58,8 +54,8 @@ def analysis_events(caplog):
 
 
 @pytest.fixture
-def app():
-    return create_app(Settings(_env_file=None, database_url='sqlite:///:memory:'))
+def app(migrated_settings):
+    return create_app(migrated_settings)
 
 
 @pytest.fixture
@@ -84,7 +80,6 @@ def login_client():
 @pytest.fixture
 def client(app, login_client):
     with TestClient(app) as client:
-        # Only the explicitly configured, per-test in-memory database is initialized.
         Base.metadata.create_all(app.state.session_factory.kw['bind'])
         login_client(app, client)
         yield client

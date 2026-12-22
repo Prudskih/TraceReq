@@ -1,10 +1,7 @@
 """Хранение локальных пользователей и отзываемых сеансов."""
 
 from sqlalchemy import delete, select
-from sqlalchemy.dialects.postgresql import Insert as PostgreSQLInsert
-from sqlalchemy.dialects.postgresql import insert as postgres_insert
-from sqlalchemy.dialects.sqlite import Insert as SQLiteInsert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tracereq.domain.identity import LoginSession, User
@@ -42,16 +39,8 @@ class SqlAlchemyUserRepository:
         self, issuer: str, subject: str, username: str, display_name: str | None = None
     ) -> User:
         # Atomic upsert handles concurrent first logins without committing the user
-        # independently from its login session (including SQLite's transaction mode).
-        dialect = self._session.get_bind().dialect.name
-        statement: PostgreSQLInsert | SQLiteInsert
-        if dialect == 'postgresql':
-            statement = postgres_insert(UserRow)
-        elif dialect == 'sqlite':
-            statement = sqlite_insert(UserRow)
-        else:
-            raise ValueError('User identity storage supports only SQLite and PostgreSQL')
-        statement = statement.values(
+        # independently from its login session.
+        statement = insert(UserRow).values(
             issuer=issuer, subject=subject, username=username, display_name=display_name
         )
         upsert = statement.on_conflict_do_update(

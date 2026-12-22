@@ -19,11 +19,11 @@ def upgrade() -> None:
         'approval_rounds',
         ['requirement_id'],
         unique=True,
-        sqlite_where=sa.text("state = 'open'"),
         postgresql_where=sa.text("state = 'open'"),
     )
-    with op.batch_alter_table('approval_decisions') as batch:
-        batch.create_unique_constraint('uq_decision_round_user', ['round_id', 'user_id'])
+    op.create_unique_constraint(
+        'uq_decision_round_user', 'approval_decisions', ['round_id', 'user_id']
+    )
     op.create_table(
         'proposal_reviews',
         sa.Column('id', sa.Integer(), primary_key=True),

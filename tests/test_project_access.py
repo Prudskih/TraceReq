@@ -1,4 +1,4 @@
-"""Проверки прав через API и прикладные сервисы на обеих поддерживаемых СУБД."""
+"""Проверки прав через API и прикладные сервисы на PostgreSQL."""
 
 import pytest
 from fastapi.testclient import TestClient

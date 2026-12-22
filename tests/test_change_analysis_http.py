@@ -481,7 +481,7 @@ def test_connected_jira_without_bindings_returns_zero_total(flow):
     assert flow.jira_calls == []
 
 
-def test_migrated_change_analysis_on_both_databases(migrated_settings, login_client):
+def test_migrated_change_analysis_on_postgresql(migrated_settings, login_client):
     upgrade_database(migrated_settings)
     app = create_app(migrated_settings)
     with TestClient(app) as client:

@@ -27,11 +27,6 @@ wheels/
 instance/
 .webassets-cache
 
-# Database
-*.db
-*.sqlite
-*.sqlite3
-
 # IDE
 .vscode/
 .idea/
@@ -48,7 +43,22 @@ Thumbs.db
 
 # Environment variables
 .env
-.env.local
+.env.*
+!.env.example
+
+# Local data and backups
+*.db
+*.sqlite
+*.sqlite3
+*.sql.gz
+*.dump
+*.log
+*.tmp
+*.bak
+*.backup
+.cache/
+.tmp/
+tmp/
 
 # Local tooling
 .venv/
@@ -57,12 +67,22 @@ Thumbs.db
 .venv-test/
 .pytest_cache/
 .coverage
+.coverage.*
+.tox/
+.nox/
 htmlcov/
 coverage.xml
 
-# Documentation is maintained only in the local development workspace.
+# Local project specification
+/tools/specification/
+/compose.specification.yaml
+/start-tracereq.cmd
+/tests/test_specification.py
+
+# Local documentation
 /docs/
 *.md
+!/README.md
 *.mdx
 *.rst
 *.adoc

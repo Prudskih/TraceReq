@@ -5,7 +5,7 @@ from time import monotonic, sleep
 
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
-from sqlalchemy import func, select, update
+from sqlalchemy import func, inspect, select, update
 
 from tracereq.application.requirement_archive import purge_archive_batch
 from tracereq.domain.access import ProjectRole
@@ -23,7 +23,6 @@ from tracereq.infrastructure.persistence.models import (
 )
 from tracereq.infrastructure.persistence.requirements import SqlAlchemyRequirementRepository
 from tracereq.infrastructure.persistence.uow import SqlAlchemyUnitOfWork
-from tracereq.settings import Settings
 from tracereq.web.app import create_app
 
 
@@ -268,19 +267,21 @@ def test_server_runs_archive_cleanup_in_background(migrated_settings, monkeypatc
             raise AssertionError('The archive cleanup did not remove the expired requirement')
 
 
-def test_cleanup_leaves_creation_of_sqlite_file_to_initialization(tmp_path, monkeypatch):
-    filename = tmp_path / 'needs-initialization.sqlite'
-    settings = Settings(_env_file=None, database_url=f'sqlite:///{filename.as_posix()}')
-    checked = Event()
+def test_cleanup_retries_without_creating_tables_in_an_empty_schema(migrated_settings, monkeypatch):
+    retried = Event()
     purge = archive_cleanup._purge_batch
+    attempts = 0
 
     def observe_batch(*args):
-        result = purge(*args)
-        checked.set()
-        return result
+        nonlocal attempts
+        attempts += 1
+        if attempts >= 2:
+            retried.set()
+        return purge(*args)
 
     monkeypatch.setattr(archive_cleanup, 'CLEANUP_INTERVAL_SECONDS', 0.05)
     monkeypatch.setattr(archive_cleanup, '_purge_batch', observe_batch)
-    with TestClient(create_app(settings)):
-        assert checked.wait(timeout=3)
-        assert not filename.exists()
+    app = create_app(migrated_settings)
+    with TestClient(app):
+        assert retried.wait(timeout=3)
+        assert inspect(app.state.session_factory.kw['bind']).get_table_names() == []

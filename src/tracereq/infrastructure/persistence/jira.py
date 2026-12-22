@@ -1,8 +1,7 @@
 """Только хранение и сериализация ротации токенов; внешние вызовы здесь отсутствуют."""
 
 from sqlalchemy import Select, delete, exists, func, select, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from tracereq.domain.jira import (
@@ -112,9 +111,6 @@ class SqlAlchemyJiraRepository:
         )
 
     def save_grant(self, client_id: str, account_id: str, tokens: JiraTokens) -> JiraGrant:
-        insert = (
-            pg_insert if self._session.get_bind().dialect.name == 'postgresql' else sqlite_insert
-        )
         values = {
             'access': tokens.access,
             'refresh': tokens.refresh,

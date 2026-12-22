@@ -27,13 +27,6 @@ def upgrade_database(settings: Settings) -> None:
     """Обновить схему отдельной командой; веб-сервер этот сценарий не вызывает."""
     engine = create_database_engine(settings)
     try:
-        if engine.dialect.name == 'sqlite':
-            database = engine.url.database
-            if not database or database == ':memory:' or engine.url.query:
-                raise ValueError('upgrade-db requires a SQLite file without URL query parameters')
-            Path(database).parent.mkdir(parents=True, exist_ok=True)
-        elif engine.dialect.name != 'postgresql':
-            raise ValueError('upgrade-db supports only SQLite and PostgreSQL')
         with engine.begin() as connection:
             migrate_connection(connection)
     finally:

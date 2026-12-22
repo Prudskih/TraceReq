@@ -26,24 +26,14 @@ def upgrade() -> None:
         sa.Column('expires_at', sa.DateTime(), nullable=False),
     )
     op.create_index('ix_login_sessions_expires_at', 'login_sessions', ['expires_at'])
-    # ADD COLUMN with a nullable REFERENCES works on both SQLite and PostgreSQL,
-    # without rebuilding parent tables which may already have dependent rows.
-    if op.get_bind().dialect.name == 'sqlite':
-        op.execute(
-            'ALTER TABLE requirements ADD COLUMN author_user_id INTEGER REFERENCES users(id)'
-        )
-        op.execute(
-            'ALTER TABLE requirement_history ADD COLUMN changed_by_user_id INTEGER REFERENCES users(id)'
-        )
-    else:
-        op.add_column(
-            'requirements',
-            sa.Column('author_user_id', sa.Integer(), sa.ForeignKey('users.id')),
-        )
-        op.add_column(
-            'requirement_history',
-            sa.Column('changed_by_user_id', sa.Integer(), sa.ForeignKey('users.id')),
-        )
+    op.add_column(
+        'requirements',
+        sa.Column('author_user_id', sa.Integer(), sa.ForeignKey('users.id')),
+    )
+    op.add_column(
+        'requirement_history',
+        sa.Column('changed_by_user_id', sa.Integer(), sa.ForeignKey('users.id')),
+    )
 
 
 def downgrade() -> None:

@@ -97,14 +97,9 @@ def upgrade() -> None:
                 )
                 .returning(entries.c.id)
             ).scalar_one()
-    if bind.dialect.name == 'sqlite':
-        op.execute(
-            'ALTER TABLE links ADD COLUMN link_type_id INTEGER REFERENCES link_type_entries(id)'
-        )
-    else:
-        op.add_column(
-            'links', sa.Column('link_type_id', sa.Integer(), sa.ForeignKey('link_type_entries.id'))
-        )
+    op.add_column(
+        'links', sa.Column('link_type_id', sa.Integer(), sa.ForeignKey('link_type_entries.id'))
+    )
     op.create_table(
         'link_slots',
         sa.Column('source_id', sa.Integer(), sa.ForeignKey('requirements.id'), primary_key=True),

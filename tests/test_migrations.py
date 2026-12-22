@@ -1,4 +1,4 @@
-"""Проверка схемы миграций и сценариев на ней, включая необязательный PostgreSQL."""
+"""Проверка схемы миграций и сценариев на PostgreSQL."""
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -94,10 +94,6 @@ def test_traceability_indexes_are_reversible_without_changing_links_or_history(m
 
 
 def test_context_upgrade_preserves_saved_model_and_allows_downgrade(migrated_settings):
-    if migrated_settings.database_url.startswith('sqlite:'):
-        Path(migrated_settings.database_url.removeprefix('sqlite:///')).parent.mkdir(
-            parents=True, exist_ok=True
-        )
     engine = create_database_engine(migrated_settings)
     config = Config()
     config.set_main_option('script_location', str(Path(migration.__file__).with_name('migrations')))
@@ -175,18 +171,16 @@ def test_project_requirement_history_links_and_rollback_on_migrated_schema(
         assert client.get('/api/projects').json() == []
 
 
-def test_upgrade_refuses_unversioned_data_without_changing_file(tmp_path):
-    path = tmp_path / 'legacy.sqlite'
-    settings = Settings(_env_file=None, database_url=f'sqlite:///{path.as_posix()}')
-    engine = create_database_engine(settings)
+def test_upgrade_refuses_unversioned_data_without_changing_it(migrated_settings):
+    engine = create_database_engine(migrated_settings)
     try:
         with engine.begin() as connection:
             connection.execute(text('CREATE TABLE sentinel (value TEXT)'))
             connection.execute(text("INSERT INTO sentinel VALUES ('keep')"))
-        before = path.read_bytes()
         with pytest.raises(ValueError, match='Unversioned'):
-            upgrade_database(settings)
-        assert path.read_bytes() == before
+            upgrade_database(migrated_settings)
+        with engine.connect() as connection:
+            assert connection.execute(text('SELECT value FROM sentinel')).all() == [('keep',)]
         assert inspect(engine).get_table_names() == ['sentinel']
     finally:
         engine.dispose()
@@ -231,10 +225,6 @@ def test_plain_postgresql_url_uses_psycopg3_without_connecting():
 
 def test_identity_migration_preserves_stage1_rows_and_links(migrated_settings):
     # Prepare a database at the previous released schema, including dependent rows.
-    if migrated_settings.database_url.startswith('sqlite:'):
-        Path(migrated_settings.database_url.removeprefix('sqlite:///')).parent.mkdir(
-            parents=True, exist_ok=True
-        )
     engine = create_database_engine(migrated_settings)
     try:
         config = Config()
@@ -279,10 +269,6 @@ def test_identity_migration_preserves_stage1_rows_and_links(migrated_settings):
 
 @pytest.mark.parametrize('conflict', [False, True], ids=['deduplicate', 'reject-conflict'])
 def test_link_catalog_migration_preserves_or_refuses_legacy_links(migrated_settings, conflict):
-    if migrated_settings.database_url.startswith('sqlite:'):
-        Path(migrated_settings.database_url.removeprefix('sqlite:///')).parent.mkdir(
-            parents=True, exist_ok=True
-        )
     engine = create_database_engine(migrated_settings)
     config = Config()
     config.set_main_option('script_location', str(Path(migration.__file__).with_name('migrations')))
@@ -367,10 +353,6 @@ def test_failed_login_does_not_commit_user_without_session(migrated_settings, mo
 
 
 def test_revision_migration_preserves_approved_content_and_unknown_provenance(migrated_settings):
-    if migrated_settings.database_url.startswith('sqlite:'):
-        Path(migrated_settings.database_url.removeprefix('sqlite:///')).parent.mkdir(
-            parents=True, exist_ok=True
-        )
     engine = create_database_engine(migrated_settings)
     try:
         config = Config()
@@ -413,10 +395,6 @@ def test_revision_migration_preserves_approved_content_and_unknown_provenance(mi
 
 
 def test_display_name_migration_keeps_existing_users(migrated_settings):
-    if migrated_settings.database_url.startswith('sqlite:'):
-        Path(migrated_settings.database_url.removeprefix('sqlite:///')).parent.mkdir(
-            parents=True, exist_ok=True
-        )
     engine = create_database_engine(migrated_settings)
     try:
         config = Config()

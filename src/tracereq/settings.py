@@ -1,23 +1,15 @@
 """Настройки читаются при создании приложения, а не при импорте модулей."""
 
-from pathlib import Path
 from secrets import token_urlsafe
 
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-def default_instance_dir() -> Path:
-    source_root = Path(__file__).resolve().parents[2]
-    base = source_root if (source_root / 'pyproject.toml').is_file() else Path.cwd()
-    return base / 'instance'
-
-
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file='.env', env_file_encoding='utf-8', extra='ignore')
 
-    database_url: str = 'sqlite:///requirements_trace.db'
-    instance_dir: Path = Field(default_factory=default_instance_dir)
+    database_url: str = 'postgresql+psycopg://tracereq@localhost:5432/tracereq'
     host: str = '127.0.0.1'
     port: int = Field(default=5000, ge=1, le=65535)
     keycloak_issuer: str = 'http://localhost:8080/realms/tracereq'

@@ -1,4 +1,4 @@
-"""Measure context selection in a temporary SQLite database or isolated PostgreSQL schema."""
+"""Measure context selection in an isolated schema in TRACEREQ_TEST_POSTGRES_URL."""
 
 import argparse
 import gc
@@ -8,9 +8,7 @@ import os
 import tracemalloc
 from contextlib import contextmanager
 from dataclasses import asdict
-from pathlib import Path
 from statistics import median
-from tempfile import TemporaryDirectory
 from time import perf_counter
 from uuid import uuid4
 
@@ -20,6 +18,7 @@ from sqlalchemy.orm import sessionmaker
 from tracereq.domain.enums import RequirementType
 from tracereq.infrastructure.opencode_prompt import OpenCodeRequestBudget
 from tracereq.infrastructure.persistence.analysis import SqlAlchemyAnalysisContextReader
+from tracereq.infrastructure.persistence.database import create_database_engine
 from tracereq.infrastructure.persistence.models import (
     Base,
     ProjectRow,
@@ -27,33 +26,34 @@ from tracereq.infrastructure.persistence.models import (
     RequirementRevisionRow,
     RequirementRow,
 )
+from tracereq.settings import Settings
 
 SIZE = 10_000
 
 
 @contextmanager
-def database(postgres):
-    with TemporaryDirectory() as tmp:
-        if postgres:
-            admin = create_engine(os.environ['TRACEREQ_TEST_POSTGRES_URL'])
-            if admin.dialect.name != 'postgresql':
-                raise ValueError('Expected a PostgreSQL test database')
-            schema = 'context_' + uuid4().hex
-            with admin.begin() as connection:
-                connection.exec_driver_sql(f'CREATE SCHEMA {schema}')
-            url = admin.url.update_query_dict({'options': f'-csearch_path={schema}'})
-        else:
-            url = f'sqlite:///{Path(tmp).as_posix()}/context.db'
-        engine = create_engine(url)
+def database():
+    url = os.environ.get('TRACEREQ_TEST_POSTGRES_URL')
+    if not url:
+        raise SystemExit('Set TRACEREQ_TEST_POSTGRES_URL to a disposable PostgreSQL database.')
+    admin = create_database_engine(Settings(_env_file=None, database_url=url))
+    schema = 'context_' + uuid4().hex
+    try:
+        with admin.begin() as connection:
+            connection.exec_driver_sql(f'CREATE SCHEMA {schema}')
         try:
-            Base.metadata.create_all(engine)
-            yield engine
+            scoped = admin.url.update_query_dict({'options': f'-csearch_path={schema}'})
+            engine = create_engine(scoped)
+            try:
+                Base.metadata.create_all(engine)
+                yield engine
+            finally:
+                engine.dispose()
         finally:
-            engine.dispose()
-            if postgres:
-                with admin.begin() as connection:
-                    connection.exec_driver_sql(f'DROP SCHEMA {schema} CASCADE')
-                admin.dispose()
+            with admin.begin() as connection:
+                connection.exec_driver_sql(f'DROP SCHEMA {schema} CASCADE')
+    finally:
+        admin.dispose()
 
 
 def seed(engine):
@@ -161,8 +161,7 @@ def measure(engine):
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--postgres', action='store_true', help='Use TRACEREQ_TEST_POSTGRES_URL')
-    with database(parser.parse_args().postgres) as engine:
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    with database() as engine:
         seed(engine)
         measure(engine)

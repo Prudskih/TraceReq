@@ -31,7 +31,7 @@ x-auth-environment: &auth-env
 services:
   keycloak-db:
     image: postgres:17
-    profiles: [sqlite, postgres, keycloak]
+    profiles: [postgres, keycloak]
     environment:
       POSTGRES_DB: keycloak
       POSTGRES_USER: keycloak
@@ -46,7 +46,7 @@ services:
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2
-    profiles: [sqlite, postgres, keycloak]
+    profiles: [postgres, keycloak]
     command: [start-dev, --import-realm]
     environment:
       KC_DB: postgres
@@ -116,32 +116,6 @@ services:
       migrate-postgres:
         condition: service_completed_successfully
 
-  migrate-sqlite:
-    <<: *app
-    profiles: [sqlite]
-    command: [python, -m, tracereq, upgrade-db]
-    environment:
-      DATABASE_URL: sqlite:///requirements_trace.db
-    volumes:
-      - sqlite-data:/app/instance
-
-  app-sqlite:
-    <<: *app
-    profiles: [sqlite]
-    environment:
-      <<: *auth-env
-      DATABASE_URL: sqlite:///requirements_trace.db
-    volumes:
-      - sqlite-data:/app/instance
-    ports:
-      - '127.0.0.1:${APP_PORT:-5000}:5000'
-    depends_on:
-      keycloak:
-        condition: service_healthy
-      migrate-sqlite:
-        condition: service_completed_successfully
-
 volumes:
   postgres-data:
-  sqlite-data:
   keycloak-data:
