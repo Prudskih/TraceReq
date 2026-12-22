@@ -18,7 +18,12 @@ from tracereq.infrastructure.persistence.database import create_database_engine
 from tracereq.infrastructure.persistence.history import SqlAlchemyHistoryRepository
 from tracereq.infrastructure.persistence.identity import SqlAlchemyLoginSessionRepository
 from tracereq.infrastructure.persistence.migration import upgrade_database
-from tracereq.infrastructure.persistence.models import Base, RequirementRevisionRow, RequirementRow
+from tracereq.infrastructure.persistence.models import (
+    Base,
+    LoginSessionRow,
+    RequirementRevisionRow,
+    RequirementRow,
+)
 from tracereq.infrastructure.persistence.uow import SqlAlchemyUnitOfWork
 from tracereq.settings import Settings
 from tracereq.web.app import create_app
@@ -30,8 +35,56 @@ def test_migrated_schema_matches_models_and_can_upgrade_again(migrated_settings)
     engine = create_database_engine(migrated_settings)
     try:
         with engine.connect() as connection:
-            assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '0019'
+            assert connection.scalar(text('SELECT version_num FROM alembic_version')) == '0020'
             assert compare_metadata(MigrationContext.configure(connection), Base.metadata) == []
+    finally:
+        engine.dispose()
+
+
+def test_session_upgrade_keeps_old_limits_and_downgrade_revokes_renewable_sessions(
+    migrated_settings,
+):
+    if migrated_settings.database_url.startswith('sqlite:'):
+        Path(migrated_settings.database_url.removeprefix('sqlite:///')).parent.mkdir(
+            parents=True, exist_ok=True
+        )
+    engine = create_database_engine(migrated_settings)
+    config = Config()
+    config.set_main_option('script_location', str(Path(migration.__file__).with_name('migrations')))
+    try:
+        with engine.begin() as connection:
+            config.attributes['connection'] = connection
+            command.upgrade(config, '0019')
+            connection.execute(
+                text(
+                    "INSERT INTO users (id, issuer, subject, username) VALUES (1, 'issuer', 'sub', 'user')"
+                )
+            )
+            connection.execute(
+                text(
+                    'INSERT INTO login_sessions (token_digest, user_id, csrf_token, expires_at) '
+                    "VALUES ('old', 1, 'csrf', '2030-01-01')"
+                )
+            )
+            command.upgrade(config, '0020')
+            assert connection.execute(
+                select(
+                    LoginSessionRow.expires_at,
+                    LoginSessionRow.idle_expires_at,
+                    LoginSessionRow.identity_expires_at,
+                )
+            ).one() == (datetime(2030, 1, 1), None, None)
+            connection.execute(
+                text(
+                    'INSERT INTO login_sessions (token_digest, user_id, csrf_token, expires_at, '
+                    "identity_expires_at, idle_expires_at) VALUES ('new', 1, 'csrf', '2030-01-01', "
+                    "'2029-12-31', '2029-12-31')"
+                )
+            )
+            command.downgrade(config, '0019')
+            assert connection.execute(
+                text('SELECT token_digest FROM login_sessions')
+            ).scalars().all() == ['old']
     finally:
         engine.dispose()
 

@@ -3,6 +3,7 @@
 import os
 import secrets
 import uuid
+from datetime import datetime
 from html.parser import HTMLParser
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from urllib.parse import urlsplit
@@ -10,8 +11,12 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from redis import Redis
+from sqlalchemy import update
 
 from tracereq.infrastructure.persistence.migration import upgrade_database
+from tracereq.infrastructure.persistence.models import LoginSessionRow
 from tracereq.web.app import create_app
 
 
@@ -40,6 +45,8 @@ def keycloak_account(request):
     url = os.environ.get('TRACEREQ_TEST_KEYCLOAK_URL')
     if not url:
         pytest.skip('Set TRACEREQ_TEST_KEYCLOAK_URL for real Keycloak integration')
+    if not os.environ.get('TRACEREQ_TEST_REDIS_URL'):
+        pytest.skip('Set TRACEREQ_TEST_REDIS_URL for real Keycloak integration')
     username = f'tracereq-test-{uuid.uuid4().hex}'
     password = secrets.token_urlsafe(24)
     with httpx.Client(base_url=url, timeout=20, trust_env=False) as admin:
@@ -91,12 +98,14 @@ def test_real_keycloak_login_authorship_and_logout(migrated_settings, keycloak_a
         update={
             'keycloak_issuer': url + '/realms/tracereq',
             'keycloak_internal_issuer': None,
+            'redis_url': SecretStr(os.environ['TRACEREQ_TEST_REDIS_URL']),
         }
     )
     upgrade_database(settings)
     app = create_app(settings)
     with (
         TestClient(app) as client,
+        Redis.from_url(settings.redis_url.get_secret_value()) as cache,
         httpx.Client(
             timeout=15, trust_env=False, cookies=CookieJar(policy=LocalhostCookiePolicy())
         ) as browser,
@@ -133,6 +142,17 @@ def test_real_keycloak_login_authorship_and_logout(migrated_settings, keycloak_a
         assert response.status_code == 303
         user = client.get('/auth/me').json()
         assert user['username'] == username
+        # Require two real refresh exchanges, including reuse of the rotated grant.
+        for _ in range(2):
+            with app.state.session_factory.begin() as session:
+                row = session.query(LoginSessionRow).one()
+                assert row.identity_expires_at > datetime(2000, 1, 1)
+                cache_key = 'tracereq:oidc:refresh:' + row.token_digest
+                assert 0 < cache.ttl(cache_key) <= settings.session_idle_timeout + 1
+                session.execute(
+                    update(LoginSessionRow).values(identity_expires_at=datetime(2000, 1, 1))
+                )
+            assert client.get('/auth/me').json() == user
         client.headers['X-CSRF-Token'] = user['csrf_token']
         access = client.get('/api/access').json()
         assert access['is_system_admin'] is is_admin
@@ -143,6 +163,7 @@ def test_real_keycloak_login_authorship_and_logout(migrated_settings, keycloak_a
                 client.post('/api/projects', json={'name': 'Forbidden project'}).status_code == 403
             )
             assert client.post('/auth/logout').status_code == 200
+            assert not cache.exists(cache_key)
             assert client.get('/api/projects').status_code == 401
             return
         project = client.post('/api/projects', json={'name': 'Authenticated project'}).json()
@@ -164,5 +185,6 @@ def test_real_keycloak_login_authorship_and_logout(migrated_settings, keycloak_a
         )
         token = client.cookies.get('tracereq_session')
         assert client.post('/auth/logout').status_code == 200
+        assert not cache.exists(cache_key)
         client.cookies.set('tracereq_session', token)
         assert client.get('/api/projects').status_code == 401

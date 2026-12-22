@@ -63,6 +63,12 @@
       {% block content %}{% endblock %}
     </main>
   </div>
+  <aside class="trq-session-notice" role="alert" data-session-notice hidden
+         data-remaining="{{ request.state.session_seconds }}" data-absolute="{{ request.state.absolute_seconds }}">
+    <span data-session-text></span>
+    <button class="btn btn-secondary" type="button" data-session-check>Продолжить</button>
+    <a href="/auth/login" target="_blank" rel="noopener" data-session-login hidden>Войти в новой вкладке</a>
+  </aside>
   <script src="{{ static_url(request, 'js/auth.js') }}"></script>
   {% if project is defined %}<script src="{{ static_url(request, 'js/navigation.js') }}"></script>{% endif %}
   {% block scripts %}{% endblock %}

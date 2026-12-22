@@ -1,13 +1,13 @@
 """Связывание HTTP-запроса с прикладными сервисами и адаптерами."""
 
 from collections.abc import Iterator
-from secrets import compare_digest
 from typing import Annotated
 
+from anyio import from_thread
 from fastapi import Depends, HTTPException, Request
 
 from tracereq.application.approvals import ApprovalService
-from tracereq.application.authentication import AuthenticationService
+from tracereq.application.authentication import AuthenticationService, utc_now
 from tracereq.application.authorization import AuthorizationService
 from tracereq.application.catalogs import CatalogService
 from tracereq.application.changes import ChangeService
@@ -19,7 +19,7 @@ from tracereq.application.ports import UnitOfWork
 from tracereq.application.projects import ProjectService
 from tracereq.application.reporting import ReportService
 from tracereq.application.requirements import RequirementService
-from tracereq.domain.identity import Principal
+from tracereq.domain.identity import ExternalIdentity, LoginUnavailable, Principal, RefreshGrant
 from tracereq.infrastructure.persistence.uow import SqlAlchemyUnitOfWork
 from tracereq.web.analysis_wiring import AnalysisScenarios
 
@@ -41,8 +41,36 @@ UowDependency = Annotated[UnitOfWork, Depends(get_uow)]
 SESSION_COOKIE = 'tracereq_session'
 
 
-def get_optional_principal(request: Request, uow: UowDependency) -> Principal | None:
-    return AuthenticationService(uow).current(request.cookies.get(SESSION_COOKIE))
+def authentication_service(request: Request, uow: UowDependency) -> AuthenticationService:
+    return AuthenticationService(
+        uow, request.app.state.settings.session_idle_timeout, request.app.state.refresh_store
+    )
+
+
+Authentication = Annotated[AuthenticationService, Depends(authentication_service)]
+
+
+def get_optional_principal(request: Request, service: Authentication) -> Principal | None:
+    def refresh(grant: RefreshGrant) -> ExternalIdentity:
+        return from_thread.run(request.app.state.identity_provider.refresh, grant)
+
+    csrf = None
+    if request.method not in {'GET', 'HEAD', 'OPTIONS'}:
+        csrf = request.headers.get('X-CSRF-Token', '')
+    try:
+        principal = service.current(
+            request.cookies.get(SESSION_COOKIE),
+            refresh,
+            csrf=csrf,
+            logging_out=request.url.path == '/auth/logout',
+        )
+    except LoginUnavailable:
+        raise HTTPException(503, 'Сервис входа недоступен. Повторите запрос позже.') from None
+    if principal is not None:
+        now = utc_now()
+        request.state.session_seconds = int((principal.session.deadline - now).total_seconds())
+        request.state.absolute_seconds = int((principal.session.expires_at - now).total_seconds())
+    return principal
 
 
 OptionalPrincipal = Annotated[Principal | None, Depends(get_optional_principal)]
@@ -53,10 +81,6 @@ def get_principal(request: Request, principal: OptionalPrincipal) -> Principal:
         if not request.url.path.startswith(('/api/', '/auth/')):
             raise HTTPException(303, headers={'Location': '/'})
         raise HTTPException(401, 'Требуется вход в систему')
-    if request.method not in {'GET', 'HEAD', 'OPTIONS'}:
-        csrf_token = request.headers.get('X-CSRF-Token', '')
-        if not compare_digest(csrf_token.encode(), principal.session.csrf_token.encode()):
-            raise HTTPException(403, 'Недействительный CSRF-токен')
     return principal
 
 
