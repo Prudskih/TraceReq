@@ -43,6 +43,7 @@ from tracereq.infrastructure.persistence.database import (
     create_database_engine,
 )
 from tracereq.infrastructure.persistence.uow import SqlAlchemyUnitOfWork
+from tracereq.infrastructure.refresh_store import RedisRefreshStore
 from tracereq.infrastructure.secrets import FernetIntegrationCipher
 from tracereq.settings import Settings
 from tracereq.web.analysis_wiring import (
@@ -94,6 +95,7 @@ def create_app(
         engine = create_database_engine(config)
         session_factory = sessionmaker(bind=engine, expire_on_commit=False)
         app.state.session_factory = session_factory
+        app.state.refresh_store = RedisRefreshStore(config.redis_url.get_secret_value())
         app.state.db_request_slots = Semaphore(POOL_SIZE + MAX_OVERFLOW)
         try:
             async with create_task_group() as tasks:
@@ -103,6 +105,7 @@ def create_app(
                 finally:
                     tasks.cancel_scope.cancel()
         finally:
+            app.state.refresh_store.close()
             engine.dispose()
 
     app = FastAPI(title='TraceReq', version='0.2.0', lifespan=lifespan)
@@ -196,6 +199,9 @@ def create_app(
             response = await call_next(request)
         if not request.url.path.startswith('/static/'):
             response.headers['Cache-Control'] = 'no-store'
+        if hasattr(request.state, 'session_seconds'):
+            response.headers['X-Session-Remaining'] = str(request.state.session_seconds)
+            response.headers['X-Session-Absolute'] = str(request.state.absolute_seconds)
         return response
 
     app.state.report_exporter = report_exporter if report_exporter is not None else XlsxExporter()

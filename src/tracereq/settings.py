@@ -18,7 +18,9 @@ class Settings(BaseSettings):
     oidc_client_secret: SecretStr = SecretStr('')
     public_app_url: str = 'http://localhost:5000'
     oauth_cookie_secret: SecretStr = Field(default_factory=lambda: SecretStr(token_urlsafe(48)))
-    session_max_age: int = Field(default=3600, gt=0)
+    session_max_age: int = Field(default=43200, gt=0)
+    session_idle_timeout: int = Field(default=3600, gt=0)
+    redis_url: SecretStr = SecretStr('redis://127.0.0.1:6379/0')
     cookie_secure: bool = False
     jira_client_id: str = ''
     jira_client_secret: SecretStr = SecretStr('')

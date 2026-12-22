@@ -1,4 +1,23 @@
 /* Навигация и рабочая область */
+.trq-session-notice {
+    position: fixed;
+    z-index: 10000;
+    inset: auto 16px 16px auto;
+    width: min(420px, calc(100vw - 32px));
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 16px;
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--warning);
+    border-radius: var(--radius);
+    box-shadow: 0 6px 24px #1b253526;
+}
+.trq-session-notice span { width: 100%; }
+.trq-session-notice a { color: var(--accent); }
 .trq-skip { position: fixed; top: -100px; left: 8px; z-index: 100; background: var(--paper); padding: 8px 12px; }
 .trq-skip:focus { top: 8px; }
 .trq-topbar {

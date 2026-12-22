@@ -61,6 +61,8 @@ class LoginSessionRow(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), nullable=False)
     csrf_token: Mapped[str] = mapped_column(String(64), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    identity_expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    idle_expires_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     is_system_admin: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=false()
     )

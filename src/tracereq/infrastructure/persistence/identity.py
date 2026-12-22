@@ -1,6 +1,6 @@
 """Хранение локальных пользователей и отзываемых сеансов."""
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -55,12 +55,20 @@ class SqlAlchemyLoginSessionRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    def get(self, token_digest: str) -> LoginSession | None:
-        row = self._session.get(LoginSessionRow, token_digest)
+    def get(self, token_digest: str, *, lock: bool = False) -> LoginSession | None:
+        row = self._session.get(
+            LoginSessionRow, token_digest, with_for_update=lock, populate_existing=lock
+        )
         if row is None:
             return None
         return LoginSession(
-            row.token_digest, row.user_id, row.csrf_token, row.expires_at, row.is_system_admin
+            row.token_digest,
+            row.user_id,
+            row.csrf_token,
+            row.expires_at,
+            row.is_system_admin,
+            row.identity_expires_at,
+            row.idle_expires_at,
         )
 
     def add(self, session: LoginSession) -> None:
@@ -70,6 +78,19 @@ class SqlAlchemyLoginSessionRepository:
                 user_id=session.user_id,
                 csrf_token=session.csrf_token,
                 expires_at=session.expires_at,
+                is_system_admin=session.is_system_admin,
+                identity_expires_at=session.identity_expires_at,
+                idle_expires_at=session.idle_expires_at,
+            )
+        )
+
+    def renew(self, session: LoginSession) -> None:
+        self._session.execute(
+            update(LoginSessionRow)
+            .where(LoginSessionRow.token_digest == session.token_digest)
+            .values(
+                idle_expires_at=session.idle_expires_at,
+                identity_expires_at=session.identity_expires_at,
                 is_system_admin=session.is_system_admin,
             )
         )
@@ -81,5 +102,10 @@ class SqlAlchemyLoginSessionRepository:
 
     def delete_expired(self) -> None:
         self._session.execute(
-            delete(LoginSessionRow).where(LoginSessionRow.expires_at <= utc_now())
+            delete(LoginSessionRow).where(
+                or_(
+                    LoginSessionRow.expires_at <= utc_now(),
+                    LoginSessionRow.idle_expires_at <= utc_now(),
+                )
+            )
         )
