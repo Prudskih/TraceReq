@@ -1,0 +1,6 @@
+# Use LF for text in Git and in working trees, including Docker build contexts.
+* text=auto eol=lf
+
+# Windows command scripts need CRLF when checked out.
+*.[bB][aA][tT] text eol=crlf
+*.[cC][mM][dD] text eol=crlf
