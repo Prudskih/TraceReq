@@ -17,7 +17,7 @@ def main() -> None:
     if not executable.is_file():
         venv.EnvBuilder(with_pip=True).create(environment)
     subprocess.run(
-        [str(executable), '-m', 'pip', 'install', '-e', str(BASE_DIR)],
+        [str(executable), '-m', 'pip', 'install', '-r', 'requirements.txt'],
         cwd=BASE_DIR,
         check=True,
     )

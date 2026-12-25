@@ -88,7 +88,8 @@ docker compose --profile postgres logs --tail=100 app-postgres migrate-postgres 
 Для запуска тестов установите Python 3.11 или новее. Создайте и активируйте виртуальное окружение, затем выполните
 
 ```sh
-python -m pip install -e ".[test,dev]"
+python -m pip install -c constraints.txt -e ".[test,dev]"
+python -m pip check
 python -m pytest -q
 ```
 
@@ -101,6 +102,28 @@ python -m pytest -q
 ```sh
 node --test tests/frontend/*.test.cjs
 ```
+
+### Версии зависимостей
+
+В `pyproject.toml` указаны допустимые версии библиотек и точная версия сборщика setuptools. В [constraints.txt](constraints.txt) закреплены версии прямых и транзитивных зависимостей приложения, тестов и инструментов разработки. pip выбирает нужные пакеты с учётом платформы и версии Python.
+
+Для установки приложения без инструментов разработки выполните из корня проекта
+
+```sh
+python -m pip install -r requirements.txt
+```
+
+Этот способ установки, `run_app.py` и сборка Docker используют один файл `constraints.txt`. Если устанавливаете пакет напрямую через pip, укажите `-c constraints.txt`, иначе pip сможет выбрать другие версии.
+
+**Обновление пакетов.** После изменения зависимостей в `pyproject.toml` пересоберите список из корня проекта. Для генерации использован uv 0.14.0. При обычной установке приложения uv не требуется.
+
+```sh
+uv pip compile pyproject.toml --all-extras --universal --python-version 3.11 --output-file constraints.txt
+```
+
+Для обновления отдельной библиотеки добавьте к команде `--upgrade-package имя-пакета`. Проверьте изменения в `constraints.txt`, установку в новом окружении и тесты. Сохраняйте изменения зависимостей и обновлённый список версий в одном коммите.
+
+**Обновление образов.** У внешних образов в `Dockerfile` и `compose.yaml` обновляйте тег и SHA-256 вместе. Оба сервиса PostgreSQL используют один образ. Проверьте результат через `docker compose --profile postgres config --images` и повторите сборку. Образ `tracereq:local` собирается из текущего кода. Версии системных пакетов из репозиториев Debian могут меняться.
 
 ### Навигация по коду
 
