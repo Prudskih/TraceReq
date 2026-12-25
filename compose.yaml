@@ -32,7 +32,7 @@ x-auth-environment: &auth-env
 
 services:
   redis:
-    image: redis:7.4-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     profiles: [postgres]
     networks: [sessions]
     command: [redis-server, --save, "", --appendonly, "yes"]
@@ -45,7 +45,7 @@ services:
       retries: 12
 
   keycloak-db:
-    image: postgres:17
+    image: &postgres-image postgres:17.12@sha256:0d938e975177bef9f1f61f3f9dbcf2e0aa0a139568f66d3415ed8892eb97f6ac
     profiles: [postgres, keycloak]
     environment:
       POSTGRES_DB: keycloak
@@ -60,7 +60,7 @@ services:
       retries: 20
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.2
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0
     profiles: [postgres, keycloak]
     command: [start-dev, --import-realm]
     environment:
@@ -94,7 +94,7 @@ services:
       retries: 30
 
   postgres:
-    image: postgres:17
+    image: *postgres-image
     profiles: [postgres]
     environment:
       POSTGRES_DB: tracereq
