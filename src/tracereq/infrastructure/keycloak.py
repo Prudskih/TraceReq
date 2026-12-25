@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 import httpx
 from authlib.common.errors import AuthlibBaseError
 from authlib.integrations.starlette_client import OAuth
+from authlib.oauth2.claims import ClaimsOption
 from joserfc.errors import JoseError
 from starlette.requests import Request
 from starlette.responses import Response
@@ -28,7 +29,7 @@ class KeycloakIdentityProvider:
         self._token_url = f'{internal}/protocol/openid-connect/token'
         self._secret = settings.oidc_client_secret.get_secret_value()
         self._transport = transport
-        self._claims_options = {
+        self._claims_options: dict[str, ClaimsOption] = {
             'iss': {'essential': True, 'value': self._issuer},
             'aud': {'essential': True, 'value': self._client_id},
         }
@@ -117,7 +118,7 @@ class KeycloakIdentityProvider:
             claims = await self._client.parse_id_token(
                 token, nonce=None, claims_options=self._claims_options, leeway=30
             )
-            if claims.get('nonce', grant.nonce) != grant.nonce:
+            if claims is None or claims.get('nonce', grant.nonce) != grant.nonce:
                 raise LoginRejected
             rotated = self._grant(token.get('refresh_token', grant.token), grant.nonce)
             return self._identity(claims, rotated)
