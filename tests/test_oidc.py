@@ -7,6 +7,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from http.cookies import SimpleCookie
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -220,6 +221,17 @@ def test_refresh_cannot_revive_expired_session(renewable, field):
 def test_invalid_refreshed_identity_revokes_session(renewable, claims):
     client, context, cache, key = renewable
     context['claims'] = claims
+    expire(client)
+    assert client.get('/auth/me').status_code == 401
+    assert not cache.exists(key)
+    assert client.get('/auth/me').status_code == 401
+    assert len(context['exchanges']) == 1
+
+
+def test_refresh_without_parsed_claims_revokes_session(renewable, monkeypatch):
+    client, context, cache, key = renewable
+    provider = client.app.state.identity_provider
+    monkeypatch.setattr(provider._client, 'parse_id_token', AsyncMock(return_value=None))
     expire(client)
     assert client.get('/auth/me').status_code == 401
     assert not cache.exists(key)
