@@ -108,7 +108,7 @@ def create_app(
             app.state.refresh_store.close()
             engine.dispose()
 
-    app = FastAPI(title='TraceReq', version='0.2.0', lifespan=lifespan)
+    app = FastAPI(title='TraceReq', version='2.0.0', lifespan=lifespan)
     app.state.settings = config
 
     def gateway_config(model: str = DEFAULT_ANALYSIS_MODEL) -> OpenCodeAnalysisConfig:
