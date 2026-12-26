@@ -31,7 +31,6 @@ from tracereq.infrastructure.persistence.models import (
     RequirementRevisionRow,
     RequirementRow,
 )
-from tracereq.settings import Settings
 from tracereq.web.app import create_app
 
 
@@ -411,9 +410,7 @@ def test_jira_count_and_request_bytes_limit_tasks_and_report_total_scope(flow, a
 def test_jira_binding_limit_in_sql_preserves_total_and_full_card(
     migrated_settings, login_client, limit, monkeypatch
 ):
-    settings = Settings(
-        _env_file=None, database_url=migrated_settings.database_url, analysis_jira_limit=limit
-    )
+    settings = migrated_settings.model_copy(update={'analysis_jira_limit': limit})
     upgrade_database(settings)
     app = create_app(settings)
     with TestClient(app) as client:

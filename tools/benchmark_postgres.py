@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import os
+import secrets
 import uuid
 from collections import Counter
 from contextlib import contextmanager
@@ -45,7 +46,10 @@ def test_schema():
         try:
             scoped = engine.url.update_query_dict({'options': f'-csearch_path={schema}'})
             settings = Settings(
-                _env_file=None, database_url=scoped.render_as_string(hide_password=False)
+                _env_file=None,
+                database_url=scoped.render_as_string(hide_password=False),
+                oidc_client_secret=secrets.token_urlsafe(32),
+                oauth_cookie_secret=secrets.token_urlsafe(32),
             )
             upgrade_database(settings)
             yield settings

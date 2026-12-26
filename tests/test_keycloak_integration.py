@@ -47,6 +47,8 @@ def keycloak_account(request):
         pytest.skip('Set TRACEREQ_TEST_KEYCLOAK_URL for real Keycloak integration')
     if not os.environ.get('TRACEREQ_TEST_REDIS_URL'):
         pytest.skip('Set TRACEREQ_TEST_REDIS_URL for real Keycloak integration')
+    if not os.environ.get('KEYCLOAK_ADMIN_PASSWORD') or not os.environ.get('OIDC_CLIENT_SECRET'):
+        pytest.fail('Set KEYCLOAK_ADMIN_PASSWORD and OIDC_CLIENT_SECRET for the test realm')
     username = f'tracereq-test-{uuid.uuid4().hex}'
     password = secrets.token_urlsafe(24)
     with httpx.Client(base_url=url, timeout=20, trust_env=False) as admin:
@@ -98,6 +100,7 @@ def test_real_keycloak_login_authorship_and_logout(migrated_settings, keycloak_a
         update={
             'keycloak_issuer': url + '/realms/tracereq',
             'keycloak_internal_issuer': None,
+            'oidc_client_secret': SecretStr(os.environ['OIDC_CLIENT_SECRET']),
             'redis_url': SecretStr(os.environ['TRACEREQ_TEST_REDIS_URL']),
         }
     )

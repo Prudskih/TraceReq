@@ -1,0 +1,10 @@
+name: tracereq-init
+services:
+  init:
+    image: python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+    working_dir: /project
+    entrypoint: [python, -I, -B, tools/init_env.py]
+    network_mode: none
+    read_only: true
+    volumes:
+      - .:/project

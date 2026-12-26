@@ -31,6 +31,8 @@ def oidc_flow(migrated_settings):
     settings = Settings(
         _env_file=None,
         database_url=migrated_settings.database_url,
+        oidc_client_secret=migrated_settings.oidc_client_secret,
+        oauth_cookie_secret=migrated_settings.oauth_cookie_secret,
         redis_url=os.environ.get('TRACEREQ_TEST_REDIS_URL', 'redis://127.0.0.1:1/0'),
         keycloak_issuer='https://public.identity.test/realms/tracereq',
         keycloak_internal_issuer='http://private.identity.test/realms/tracereq',

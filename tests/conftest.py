@@ -1,5 +1,6 @@
 import json
 import os
+import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -31,7 +32,12 @@ def migrated_settings():
         connection.execute(text(f'CREATE SCHEMA "{schema}"'))
     try:
         url = engine.url.update_query_dict({'options': f'-csearch_path={schema}'})
-        yield Settings(_env_file=None, database_url=url.render_as_string(hide_password=False))
+        yield Settings(
+            _env_file=None,
+            database_url=url.render_as_string(hide_password=False),
+            oidc_client_secret=secrets.token_urlsafe(32),
+            oauth_cookie_secret=secrets.token_urlsafe(32),
+        )
     finally:
         with engine.begin() as connection:
             connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))

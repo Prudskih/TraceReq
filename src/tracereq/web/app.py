@@ -90,6 +90,11 @@ def create_app(
 ) -> FastAPI:
     config = settings if settings is not None else Settings()
 
+    if not config.oidc_client_secret.get_secret_value().strip():
+        raise ValueError('Set OIDC_CLIENT_SECRET before starting TraceReq')
+    if not config.oauth_cookie_secret.get_secret_value().strip():
+        raise ValueError('Set OAUTH_COOKIE_SECRET before starting TraceReq')
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = create_database_engine(config)

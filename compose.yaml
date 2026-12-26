@@ -8,8 +8,8 @@ x-auth-environment: &auth-env
   KEYCLOAK_ISSUER: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}/realms/tracereq
   KEYCLOAK_INTERNAL_ISSUER: http://keycloak:8080/realms/tracereq
   OIDC_CLIENT_ID: tracereq-web
-  OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?Set OIDC_CLIENT_SECRET in .env}
-  OAUTH_COOKIE_SECRET: ${OAUTH_COOKIE_SECRET:?Set OAUTH_COOKIE_SECRET in .env}
+  OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?Run the init service from compose.init.yaml or set OIDC_CLIENT_SECRET}
+  OAUTH_COOKIE_SECRET: ${OAUTH_COOKIE_SECRET:?Run the init service from compose.init.yaml or set OAUTH_COOKIE_SECRET}
   PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:5000}
   COOKIE_SECURE: ${COOKIE_SECURE:-false}
   SESSION_MAX_AGE: ${SESSION_MAX_AGE:-43200}
@@ -50,7 +50,7 @@ services:
     environment:
       POSTGRES_DB: keycloak
       POSTGRES_USER: keycloak
-      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Set KEYCLOAK_DB_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Run the init service from compose.init.yaml or set KEYCLOAK_DB_PASSWORD}
     volumes:
       - keycloak-data:/var/lib/postgresql/data
     healthcheck:
@@ -68,12 +68,12 @@ services:
       KC_DB_URL_HOST: keycloak-db
       KC_DB_URL_DATABASE: keycloak
       KC_DB_USERNAME: keycloak
-      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Set KEYCLOAK_DB_PASSWORD in .env}
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?Run the init service from compose.init.yaml or set KEYCLOAK_DB_PASSWORD}
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USERNAME:-admin}
-      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set KEYCLOAK_ADMIN_PASSWORD in .env}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Run the init service from compose.init.yaml or set KEYCLOAK_ADMIN_PASSWORD}
       KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8080}
       KC_HEALTH_ENABLED: 'true'
-      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?Set OIDC_CLIENT_SECRET in .env}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?Run the init service from compose.init.yaml or set OIDC_CLIENT_SECRET}
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:5000}
     ports:
       - '127.0.0.1:${KEYCLOAK_PORT:-8080}:8080'
@@ -103,7 +103,7 @@ services:
     environment:
       POSTGRES_DB: tracereq
       POSTGRES_USER: tracereq
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run the init service from compose.init.yaml or set POSTGRES_PASSWORD}
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -117,7 +117,7 @@ services:
     profiles: [postgres]
     command: [python, -m, tracereq, upgrade-db]
     environment: &postgres-env
-      DATABASE_URL: ${POSTGRES_DATABASE_URL:?Set POSTGRES_DATABASE_URL in .env}
+      DATABASE_URL: ${POSTGRES_DATABASE_URL:?Run the init service from compose.init.yaml or set POSTGRES_DATABASE_URL}
     depends_on:
       postgres:
         condition: service_healthy
