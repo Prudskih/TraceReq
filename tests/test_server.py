@@ -21,6 +21,8 @@ def test_cli_server_serves_http(tmp_path, migrated_settings):
         port = port_socket.getsockname()[1]
     environment = os.environ | {
         'DATABASE_URL': migrated_settings.database_url,
+        'OIDC_CLIENT_SECRET': migrated_settings.oidc_client_secret.get_secret_value(),
+        'OAUTH_COOKIE_SECRET': migrated_settings.oauth_cookie_secret.get_secret_value(),
         'HOST': '127.0.0.1',
         'PORT': str(port),
         'PYTHONIOENCODING': 'utf-8',
